@@ -253,6 +253,16 @@ class CaseResponseSchema(BaseModel):
     justification: Optional[Any] = None
     requires_human_review: Optional[bool] = None
 
+@app.api_route("/", methods=["GET", "HEAD"], tags=["System"])
+def root_status():
+    """Root landing status endpoint for Render health probes and browser checks."""
+    return {
+        "service": "AI-QTriage Backend API",
+        "status": "running",
+        "docs": "/docs",
+        "health": "/api/health",
+    }
+
 @app.get("/api/health", tags=["System"])
 def health_check():
     """Verify backend health and MongoDB connectivity."""
