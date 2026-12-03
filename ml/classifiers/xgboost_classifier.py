@@ -174,15 +174,23 @@ class XGBoostClassifier:
                 f"Feature vector shape mismatch: expected {expected_features} features, got {x_in.shape[1]}"
             )
 
-        explainer = shap.TreeExplainer(self.model)
-        shap_vals = explainer.shap_values(x_in)
+        try:
+            explainer = shap.TreeExplainer(self.model)
+            shap_vals = explainer.shap_values(x_in)
 
-        if isinstance(shap_vals, list):
-            class_shap = shap_vals[predicted_class][0]
-        elif len(shap_vals.shape) == 3:
-            class_shap = shap_vals[0, :, predicted_class]
-        else:
-            class_shap = shap_vals[0]
+            if isinstance(shap_vals, list):
+                class_shap = shap_vals[predicted_class][0]
+            elif len(shap_vals.shape) == 3:
+                class_shap = shap_vals[0, :, predicted_class]
+            else:
+                class_shap = shap_vals[0]
+        except (ValueError, TypeError, KeyError, RuntimeError):
+            # Exact native XGBoost TreeSHAP fallback when shap's JSON parser hits vector base_score in XGBoost 3.x
+            contribs = self.model.get_booster().predict(xgb.DMatrix(x_in), pred_contribs=True)
+            if contribs.ndim == 3:
+                class_shap = contribs[0, predicted_class, :N_FEATURES]
+            else:
+                class_shap = contribs[0, :N_FEATURES]
 
         label_names = ["LOW", "MODERATE", "HIGH"]
         target_label = label_names[predicted_class] if 0 <= predicted_class < len(label_names) else str(predicted_class)
