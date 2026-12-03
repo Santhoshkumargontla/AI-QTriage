@@ -26,9 +26,13 @@ load_dotenv(os.path.join(ROOT_DIR, "backend", ".env"))
 
 # Bridge Streamlit Community Cloud st.secrets into os.environ for backend.config / twilio_service
 try:
-    for _sec_k, _sec_v in st.secrets.items():
-        if isinstance(_sec_v, (str, int, float, bool)):
-            os.environ.setdefault(str(_sec_k), str(_sec_v))
+    def _export_secret_map(mapping):
+        for _sec_k, _sec_v in mapping.items():
+            if isinstance(_sec_v, dict):
+                _export_secret_map(_sec_v)
+            elif isinstance(_sec_v, (str, int, float, bool)):
+                os.environ.setdefault(str(_sec_k), str(_sec_v))
+    _export_secret_map(st.secrets)
 except Exception:
     pass
 
@@ -233,12 +237,42 @@ def render_gps_selector(key_prefix: str = "main"):
 # Backend Integration Helpers
 # ---------------------------------------------------------------------------
 def get_db_safe():
-    """Return MongoDB handle or (None, error_message)."""
+    """Return MongoDB handle or (None, diagnostic_error_message)."""
     try:
+        from backend.config import settings
+        if os.environ.get("MONGODB_URI") and settings.mongodb_uri != os.environ["MONGODB_URI"]:
+            settings.mongodb_uri = os.environ["MONGODB_URI"]
+        if os.environ.get("MONGODB_DATABASE") and settings.mongodb_database != os.environ["MONGODB_DATABASE"]:
+            settings.mongodb_database = os.environ["MONGODB_DATABASE"]
+        if st.session_state.get("use_cloud_memory_db"):
+            os.environ["ALLOW_MOCK_DB"] = "1"
         from backend.database.connection import get_database
         return get_database(), None
     except Exception as exc:
-        return None, str(exc)
+        from urllib.parse import urlparse
+        from backend.config import settings
+        parsed = urlparse(settings.mongodb_uri or "")
+        host = parsed.hostname or "unknown"
+        cause = repr(exc.__cause__) if exc.__cause__ else str(exc)
+        if host in ("localhost", "127.0.0.1"):
+            hint = (
+                f"Configured MongoDB host is `{host}` (`MONGODB_URI` is not set in Streamlit Cloud Secrets). "
+                "Add `MONGODB_URI = \"mongodb+srv://...\"` under **Manage app → Settings → Secrets**."
+            )
+        else:
+            hint = (
+                f"Cannot reach MongoDB host `{host}` ({cause[:180]}). "
+                "Verify `MONGODB_URI` in Streamlit Secrets and allow `0.0.0.0/0` in MongoDB Atlas → Network Access."
+            )
+        return None, hint
+
+
+def render_db_error_card(db_err: str, key: str):
+    """Show exact MongoDB failure hint plus temporary in-memory session fallback toggle."""
+    st.error(f"Database connection error: {db_err}")
+    if st.button("Continue with Temporary In-Memory Session DB (Demo Fallback)", key=f"mem_db_{key}"):
+        st.session_state["use_cloud_memory_db"] = True
+        st.rerun()
 
 
 def resolve_artifact_path(url_or_path: str | None) -> str | None:
@@ -947,7 +981,7 @@ def render_case_export_buttons(case_id: str, key_prefix: str = "exp"):
 def render_triage_assessment():
     db, db_err = get_db_safe()
     if db_err:
-        st.error(f"Database connection error: {db_err}")
+        render_db_error_card(db_err, "triage")
         return
 
     st.header("Step 1: Create & Run Multimodal Triage Case")
@@ -1153,7 +1187,7 @@ def render_case_history():
     st.header("🗂️ Saved Cases & Audit Browser")
     db, db_err = get_db_safe()
     if db_err:
-        st.error(f"Database unavailable: {db_err}")
+        render_db_error_card(db_err, "history")
         return
 
     cases = list(db.cases.find({}, {"_id": 0}).sort("created_at", -1).limit(50))
@@ -1387,7 +1421,7 @@ def render_sos_simulator():
     st.header("🚨 Emergency SOS & Twilio SMS Console")
     db, db_err = get_db_safe()
     if db_err:
-        st.error(f"Database unavailable: {db_err}")
+        render_db_error_card(db_err, "sos")
         return
 
     with st.expander("Optional: Override Twilio Credentials (Defaults Loaded from backend/.env)"):
@@ -1433,7 +1467,7 @@ def render_pdf_download():
     st.header("📄 Diagnostic Reports & HL7 FHIR R4 Export")
     db, db_err = get_db_safe()
     if db_err:
-        st.error(f"Database unavailable: {db_err}")
+        render_db_error_card(db_err, "export")
         return
 
     cases = list(db.cases.find({}, {"_id": 0}).sort("created_at", -1).limit(30))
