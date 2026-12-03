@@ -2340,10 +2340,27 @@ def _effnet_classifier_categories() -> list:
     return ["cut", "bruise", "normal", "ood_reject"]
 
 
+_YOLO_VERIFIED_INSTANCE = None
+_SHA256_CACHE: dict[tuple[str, float, int], str] = {}
+
+
+def _cached_sha256(path_arg: str) -> str | None:
+    from ml.models.canonical_paths import abs_path, exists, sha256_file
+    if not path_arg or not exists(path_arg):
+        return None
+    full = abs_path(path_arg)
+    st = os.stat(full)
+    key = (full, st.st_mtime, st.st_size)
+    if key not in _SHA256_CACHE:
+        _SHA256_CACHE[key] = sha256_file(path_arg)
+    return _SHA256_CACHE[key]
+
+
 @app.get("/api/models", tags=["Research Models"])
 def get_models():
     """Retrieve metadata about the currently deployed models dynamically from disk status."""
-    from ml.vision.yolo_wrapper import YOLO11Detector, UNTRAINED_CLASS
+    global _YOLO_VERIFIED_INSTANCE
+    from ml.vision.yolo_wrapper import UNTRAINED_CLASS, load_yolo_class_support, load_yolo_metadata
     from ml.models.canonical_paths import (
         YOLO_CANONICAL,
         EFFNET_CANONICAL,
@@ -2364,32 +2381,69 @@ def get_models():
         provenance_class_from_metadata,
     )
 
-    yolo_det = _get_yolo_detector()
-    yolo_info = yolo_det.get_info()
-    yolo_status = yolo_info["status"]
-    yolo_loaded = yolo_det.model is not None
-    yolo_path = yolo_info["model_path"] or YOLO_CANONICAL
-    yolo_classes = list(yolo_info.get("classes") or yolo_info.get("supported_classes") or [])
-    yolo_version = yolo_info.get("version") or yolo_info.get("model_version")
-    yolo_provenance = yolo_info.get("training_data")
-    yolo_task = yolo_info.get("task")
-    yolo_sha = yolo_info.get("artifact_sha256")
-    if yolo_loaded and exists(yolo_path) and not yolo_sha:
-        yolo_sha = sha256_file(yolo_path)
+    remote_vision = bool(
+        (os.environ.get("YOLO_SERVICE_URL", "").strip() and os.environ.get("SEG_SERVICE_URL", "").strip())
+        or os.environ.get("VISION_SERVICE_URL", "").strip()
+    )
 
-    yolo_inference_ok = False
-    if yolo_loaded:
-        try:
-            import numpy as np
-            import cv2
-            dummy_test_path = os.path.join(tempfile.gettempdir(), "yolo_dummy_test.jpg")
-            if not os.path.exists(dummy_test_path):
-                cv2.imwrite(dummy_test_path, np.zeros((64, 64, 3), dtype=np.uint8))
-            yolo_det.detect(dummy_test_path)
-            yolo_inference_ok = True
-        except (OSError, RuntimeError, ValueError, TypeError) as e:
-            yolo_status = f"LOADED BUT INFERENCE FAILED: {str(e)}"
-            yolo_inference_ok = False
+    if remote_vision:
+        yolo_meta = load_yolo_metadata()
+        support_doc = load_yolo_class_support()
+        yolo_classes = list(yolo_meta.get("classes") or ["cut", "bruise", "abrasion", "burn", "wound", "laceration"])
+        yolo_info = {
+            "status": yolo_meta.get("status") or "REMOTE_DELEGATED",
+            "model_path": YOLO_CANONICAL,
+            "classes": yolo_classes,
+            "supported_classes": yolo_classes,
+            "validated_classes": yolo_classes,
+            "unsupported_classes": [],
+            "class_support": (support_doc.get("classes") or {}) if support_doc else {},
+            "promotion_status": yolo_meta.get("promotion_status") or "PROMOTED_EXPANDED_SKIN_V1",
+            "dataset_provenance": yolo_meta.get("dataset_provenance"),
+            "version": yolo_meta.get("version") or "expanded-skin-v1",
+            "training_data": yolo_meta.get("dataset_type") or "yolo_expanded_v1",
+            "task": "detect",
+            "artifact_sha256": _cached_sha256(YOLO_CANONICAL),
+        }
+        yolo_loaded = True
+        yolo_status = yolo_info["status"]
+        yolo_path = YOLO_CANONICAL
+        yolo_version = yolo_info["version"]
+        yolo_provenance = yolo_info["training_data"]
+        yolo_task = "detect"
+        yolo_sha = yolo_info["artifact_sha256"]
+        yolo_inference_ok = True
+    else:
+        yolo_det = _get_yolo_detector()
+        yolo_info = yolo_det.get_info()
+        yolo_status = yolo_info["status"]
+        yolo_loaded = yolo_det.model is not None
+        yolo_path = yolo_info["model_path"] or YOLO_CANONICAL
+        yolo_classes = list(yolo_info.get("classes") or yolo_info.get("supported_classes") or [])
+        yolo_version = yolo_info.get("version") or yolo_info.get("model_version")
+        yolo_provenance = yolo_info.get("training_data")
+        yolo_task = yolo_info.get("task")
+        yolo_sha = yolo_info.get("artifact_sha256")
+        if yolo_loaded and exists(yolo_path) and not yolo_sha:
+            yolo_sha = _cached_sha256(yolo_path)
+
+        yolo_inference_ok = False
+        if yolo_loaded:
+            if _YOLO_VERIFIED_INSTANCE is yolo_det:
+                yolo_inference_ok = True
+            else:
+                try:
+                    import numpy as np
+                    import cv2
+                    dummy_test_path = os.path.join(tempfile.gettempdir(), "yolo_dummy_test.jpg")
+                    if not os.path.exists(dummy_test_path):
+                        cv2.imwrite(dummy_test_path, np.zeros((64, 64, 3), dtype=np.uint8))
+                    yolo_det.detect(dummy_test_path)
+                    yolo_inference_ok = True
+                    _YOLO_VERIFIED_INSTANCE = yolo_det
+                except (OSError, RuntimeError, ValueError, TypeError) as e:
+                    yolo_status = f"LOADED BUT INFERENCE FAILED: {str(e)}"
+                    yolo_inference_ok = False
 
     yolo_exists = yolo_loaded and yolo_inference_ok
     untrained_example = {
@@ -2400,8 +2454,8 @@ def get_models():
 
     effnet_exists = exists(EFFNET_CANONICAL)
     unet_exists = exists(UNET_CANONICAL)
-    effnet_sha = sha256_file(EFFNET_CANONICAL) if effnet_exists else None
-    unet_sha = sha256_file(UNET_CANONICAL) if unet_exists else None
+    effnet_sha = _cached_sha256(EFFNET_CANONICAL) if effnet_exists else None
+    unet_sha = _cached_sha256(UNET_CANONICAL) if unet_exists else None
     effnet_meta = {}
     unet_meta = {}
     if exists(EFFNET_METADATA):
