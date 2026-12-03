@@ -997,8 +997,9 @@ def render_triage_assessment():
         if st.button("🚀 Run One-Click Realistic Demo Case", type="secondary", width="stretch"):
             with st.spinner("Generating realistic clinical photo, symptoms, sensor telemetry & running hybrid pipeline..."):
                 try:
+                    import asyncio
                     from backend.main import create_and_analyze_demo_case
-                    demo_case = create_and_analyze_demo_case()
+                    demo_case = asyncio.run(create_and_analyze_demo_case())
                     st.session_state["active_case_id"] = demo_case["case_id"]
                     st.success(f"Demo case `{demo_case['case_id']}` analyzed and saved!")
                 except Exception as exc:
@@ -1157,8 +1158,9 @@ def render_triage_assessment():
                     "quantum_prediction": None,
                     "safety_information": [],
                 }
+                import asyncio
                 db.cases.insert_one(case_doc)
-                analyze_case(case_id)
+                asyncio.run(analyze_case(case_id))
 
                 # Auto-arm SOS countdown if kinetic threshold exceeded (>=4.0g and >=1.5s)
                 if sensor_available and sensor_summary:

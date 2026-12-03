@@ -254,7 +254,7 @@ class CaseResponseSchema(BaseModel):
     requires_human_review: Optional[bool] = None
 
 @app.api_route("/", methods=["GET", "HEAD"], tags=["System"])
-def root_status():
+async def root_status():
     """Root landing status endpoint for Render health probes and browser checks."""
     return {
         "service": "AI-QTriage Backend API",
@@ -264,7 +264,7 @@ def root_status():
     }
 
 @app.get("/api/health", tags=["System"])
-def health_check():
+async def health_check():
     """Verify backend health and MongoDB connectivity."""
     try:
         db = get_database()
@@ -905,7 +905,7 @@ def upload_live_sensor(case_id: str, payload: LiveSensorPayloadInput):
     }
 
 @app.post("/api/cases/demo", response_model=CaseResponseSchema, status_code=status.HTTP_201_CREATED, tags=["Cases"])
-def create_and_analyze_demo_case():
+async def create_and_analyze_demo_case():
     """Create a complete end-to-end demo case using randomized multimodal scenarios and run full analysis in one click."""
     db = get_database()
     case_id = str(uuid.uuid4())
@@ -939,7 +939,7 @@ def create_and_analyze_demo_case():
         }
         db.cases.insert_one(case_doc)
         
-        analyze_case(case_id)
+        await analyze_case(case_id)
         
         analyzed_case = db.cases.find_one({"case_id": case_id})
         return analyzed_case
@@ -1372,8 +1372,9 @@ def _comparison_api_payload(cmp: dict) -> dict:
 def require_model_artifacts():
     """Fail closed when production/research artifacts are missing. Never auto-train random models."""
     from ml.models.canonical_paths import YOLO_CANONICAL, EFFNET_CANONICAL, UNET_CANONICAL, XGB_CANONICAL, exists
-    vision_remote = bool(os.environ.get("VISION_SERVICE_URL", "").strip())
-    required = (XGB_CANONICAL,) if vision_remote else (XGB_CANONICAL, YOLO_CANONICAL, EFFNET_CANONICAL, UNET_CANONICAL)
+    split_remote = bool(os.environ.get("YOLO_SERVICE_URL", "").strip() and os.environ.get("SEG_SERVICE_URL", "").strip())
+    single_remote = bool(os.environ.get("VISION_SERVICE_URL", "").strip())
+    required = (XGB_CANONICAL,) if (split_remote or single_remote) else (XGB_CANONICAL, YOLO_CANONICAL, EFFNET_CANONICAL, UNET_CANONICAL)
     missing = [rel for rel in required if not exists(rel)]
     if missing:
         raise HTTPException(
@@ -1382,56 +1383,16 @@ def require_model_artifacts():
         )
 
 
-def _run_remote_vision_pipeline(vision_service_url: str, img_ref: str, case_id: str) -> dict:
-    """Delegate vision inference to dedicated Vision Microservice over HTTP (with 90s cold-start timeout)."""
-    import base64
-    import httpx
+async def _run_remote_vision_pipeline(img_ref: str, case_id: str) -> dict:
+    """Delegate vision inference asynchronously to split (YOLO + Seg) or single remote service."""
+    from ml.vision.remote_client import run_remote_single_vision, run_remote_split_vision
 
-    endpoint = f"{vision_service_url.rstrip('/')}/predict/vision"
-    with open(img_ref, "rb") as img_fh:
-        resp = httpx.post(
-            endpoint,
-            files={"file": (os.path.basename(img_ref), img_fh, "application/octet-stream")},
-            data={"case_id": case_id},
-            timeout=90.0,
-        )
-    resp.raise_for_status()
-    payload = resp.json()
-    vision_results = dict(payload.get("vision_results") or {})
-
-    image_filename = os.path.basename(img_ref)
-    vision_results["image_url"] = f"/uploads/{image_filename}"
-
-    mask_filename = f"{case_id}_mask.png"
-    mask_path = os.path.join(UPLOAD_DIR, mask_filename)
-    mask_b64 = payload.get("mask_png_b64")
-    if mask_b64:
-        with open(mask_path, "wb") as mf:
-            mf.write(base64.b64decode(mask_b64))
-        vision_results["mask_path"] = mask_path
-        vision_results["mask_url"] = f"/uploads/{mask_filename}"
-    else:
-        vision_results["mask_path"] = None
-        vision_results["mask_url"] = None
-
-    overlay_filename = f"{case_id}_overlay.jpg"
-    overlay_disk = os.path.join(UPLOAD_DIR, overlay_filename)
-    overlay_b64 = payload.get("overlay_jpg_b64")
-    if overlay_b64 and vision_results.get("gradcam_overlay_generated"):
-        with open(overlay_disk, "wb") as of:
-            of.write(base64.b64decode(overlay_b64))
-        vision_results["overlay_path"] = overlay_disk
-        vision_results["overlay_url"] = f"/uploads/{overlay_filename}"
-    else:
-        vision_results["overlay_path"] = None
-        vision_results["overlay_url"] = None
-        if os.path.exists(overlay_disk):
-            try:
-                os.remove(overlay_disk)
-            except OSError:
-                pass
-
-    return vision_results
+    yolo_url = os.environ.get("YOLO_SERVICE_URL", "").strip().rstrip("/")
+    seg_url = os.environ.get("SEG_SERVICE_URL", "").strip().rstrip("/")
+    if yolo_url and seg_url:
+        return await run_remote_split_vision(img_ref, case_id, UPLOAD_DIR, yolo_url, seg_url)
+    vision_url = os.environ.get("VISION_SERVICE_URL", "").strip().rstrip("/")
+    return await run_remote_single_vision(img_ref, case_id, UPLOAD_DIR, vision_url)
 
 
 def _classifier_yolo_coverage(parsed: dict, yolo_names) -> str:
@@ -1551,7 +1512,7 @@ def _apply_vision_image_provenance(vision_results: dict, case: dict, sensor_is_d
 
 
 @app.post("/api/cases/{case_id}/analyze", tags=["Cases"])
-def analyze_case(case_id: str):
+async def analyze_case(case_id: str):
     """Trigger the real multimodal classical-quantum hybrid analysis pipeline."""
     db = get_database()
     case = db.cases.find_one({"case_id": case_id})
@@ -1576,9 +1537,11 @@ def analyze_case(case_id: str):
     vision_results = {}
     if img_ref and os.path.exists(img_ref):
         try:
+            yolo_url = os.environ.get("YOLO_SERVICE_URL", "").strip().rstrip("/")
+            seg_url = os.environ.get("SEG_SERVICE_URL", "").strip().rstrip("/")
             vision_service_url = os.environ.get("VISION_SERVICE_URL", "").strip().rstrip("/")
-            if vision_service_url:
-                vision_results = _run_remote_vision_pipeline(vision_service_url, img_ref, case_id)
+            if (yolo_url and seg_url) or vision_service_url:
+                vision_results = await _run_remote_vision_pipeline(img_ref, case_id)
             else:
                 # Run actual image pipeline locally
                 from ml.vision.preprocess import preprocess_image_for_inference
