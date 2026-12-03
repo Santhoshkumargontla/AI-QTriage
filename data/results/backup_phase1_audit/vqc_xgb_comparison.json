@@ -1,0 +1,114 @@
+{
+  "held_out_test_samples": 30,
+  "split": "generate_multimodal_dataset(200, seed=42) leak-free group split train (140) test (30)",
+  "data_provenance_class": "SYNTHETIC",
+  "vqc": {
+    "model": "VQC",
+    "correct_predictions": "17 / 30",
+    "accuracy": 0.566667,
+    "macro_f1": 0.421447,
+    "mcc": 0.127547,
+    "macro_precision": 0.525641,
+    "macro_recall": 0.438562,
+    "per_class_support": [
+      10,
+      17,
+      3
+    ],
+    "brier_score": 0.561805,
+    "ece": 0.145105,
+    "confusion_matrix": [
+      [
+        1,
+        9,
+        0
+      ],
+      [
+        1,
+        15,
+        1
+      ],
+      [
+        0,
+        2,
+        1
+      ]
+    ],
+    "inference_latency_ms_per_sample": 4.86
+  },
+  "xgboost": {
+    "model": "XGBoost",
+    "correct_predictions": "25 / 30",
+    "accuracy": 0.833333,
+    "macro_f1": 0.78502,
+    "mcc": 0.702692,
+    "macro_precision": 0.822222,
+    "macro_recall": 0.769281,
+    "per_class_support": [
+      10,
+      17,
+      3
+    ],
+    "brier_score": 0.290138,
+    "ece": 0.176072,
+    "confusion_matrix": [
+      [
+        7,
+        3,
+        0
+      ],
+      [
+        0,
+        16,
+        1
+      ],
+      [
+        0,
+        1,
+        2
+      ]
+    ]
+  },
+  "vqc_outperforms_xgboost": false,
+  "recommendation": "DISABLE_FROM_MAIN_DECISION",
+  "used_in_main_decision": false,
+  "circuit_match": {
+    "embedding": "AngleEmbedding",
+    "rotation": "X",
+    "ansatz": "StronglyEntanglingLayers",
+    "num_qubits": 4,
+    "num_layers": 2,
+    "measurement": "PauliZ_expval_per_qubit",
+    "postprocess": "linear_4_to_3_softmax",
+    "device": "default.qubit",
+    "qnode": "VQCClassifier._vqc_circuit",
+    "train_forward": "VQCClassifier._forward",
+    "predict_forward": "VQCClassifier._forward",
+    "circuits_match": true
+  },
+  "optimization": {
+    "optimizer": "PennyLane AdamOptimizer",
+    "epochs": 15,
+    "lr": 0.1,
+    "train_samples": 140,
+    "loss_start": 1.114690867087254,
+    "loss_end": 0.8860047465210349,
+    "loss_decreased": true,
+    "circuit": {
+      "embedding": "AngleEmbedding",
+      "rotation": "X",
+      "ansatz": "StronglyEntanglingLayers",
+      "num_qubits": 4,
+      "num_layers": 2,
+      "measurement": "PauliZ_expval_per_qubit",
+      "postprocess": "linear_4_to_3_softmax",
+      "device": "default.qubit",
+      "qnode": "VQCClassifier._vqc_circuit",
+      "train_forward": "VQCClassifier._forward",
+      "predict_forward": "VQCClassifier._forward",
+      "circuits_match": true
+    }
+  },
+  "artifact_sha256": "c818299beb1ff7e44bc1fa729a14befc6fd0ab63474205948b76897960e79412",
+  "compared_at": "2026-10-12T15:42:39.725426+00:00"
+}

@@ -1,0 +1,54 @@
+{
+  "duplicate_investigation": {
+    "total_dataset_size": 200,
+    "unique_feature_vectors": 198,
+    "duplicate_pairs_count": 2,
+    "pairs": [
+      {
+        "group_id": "Group_A",
+        "feature_hash": "627b5ed14111103a9eeb857388fe3fa8c8756cd04f6d5005a3fc901b9cf05d70",
+        "row_indices": [
+          8,
+          143
+        ],
+        "assigned_split": "train",
+        "labels": [
+          0,
+          1
+        ],
+        "etiology": "Questionnaire-only dropout (F6=1, F7=0.3, F11=1). Latent severity differed (0.263 vs 0.327)."
+      },
+      {
+        "group_id": "Group_B",
+        "feature_hash": "0140eb82c3ae7be4ae1cbad7c3a596a52dc1a726c057a70f2791114299234005",
+        "row_indices": [
+          54,
+          191
+        ],
+        "assigned_split": "train",
+        "labels": [
+          1,
+          0
+        ],
+        "etiology": "Questionnaire-only dropout (F6=1, F7=0.1, F8=1). Latent severity differed (0.356 vs 0.234)."
+      }
+    ],
+    "leakage_assessment": "Zero identity leakage across splits. Duplicate groups isolated entirely in Train split.",
+    "remedy": "Grouped duplicates into train set; preserved 140/30/30 counts via stratified index swapping.",
+    "cross_split_hash_overlap": {
+      "train_val": 0,
+      "train_test": 0,
+      "val_test": 0
+    },
+    "retrained_model_results": {
+      "xgb_accuracy": 0.8333,
+      "xgb_correct": "25 / 30",
+      "xgb_macro_f1": 0.785,
+      "xgb_mcc": 0.7027,
+      "vqc_accuracy": 0.5667,
+      "vqc_correct": "17 / 30",
+      "vqc_macro_f1": 0.4214,
+      "vqc_mcc": 0.1275
+    }
+  }
+}

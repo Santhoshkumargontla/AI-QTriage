@@ -1,0 +1,125 @@
+{
+  "benchmark_timestamp_utc": "2026-11-02T08:38:59Z",
+  "hardware_environment": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "os": "Windows",
+    "os_version": "10.0.26300",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "cpu_count_physical": 12,
+    "cpu_count_logical": 16,
+    "cpu_freq_mhz": 2500.0,
+    "total_ram_gb": 15.63,
+    "available_ram_gb": 2.49,
+    "python_version": "3.14.5",
+    "torch_version": "2.13.0+cpu",
+    "torch_device": "cpu",
+    "gpu_name": "None (CPU Execution)",
+    "torch_num_threads": 12
+  },
+  "memory_profile": {
+    "initial_rss_mb": 569.98,
+    "peak_rss_mb": 863.21,
+    "benchmark_ram_delta_mb": 293.22,
+    "system_ram_total_gb": 15.63,
+    "system_ram_available_gb": 2.49
+  },
+  "model_benchmarks": {
+    "yolo11_direct": {
+      "runs": 20,
+      "mean_ms": 67.34,
+      "median_ms": 67.4,
+      "p95_ms": 73.06,
+      "p99_ms": 83.55,
+      "min_ms": 53.83,
+      "max_ms": 86.17,
+      "std_ms": 5.86,
+      "throughput_fps": 14.85
+    },
+    "yolo11_sahi_multitile": {
+      "runs": 20,
+      "mean_ms": 484.96,
+      "median_ms": 484.06,
+      "p95_ms": 513.35,
+      "p99_ms": 514.18,
+      "min_ms": 458.45,
+      "max_ms": 514.38,
+      "std_ms": 17.1,
+      "throughput_fps": 2.06
+    },
+    "efficientnetv2": {
+      "runs": 20,
+      "mean_ms": 161.69,
+      "median_ms": 166.46,
+      "p95_ms": 172.01,
+      "p99_ms": 172.08,
+      "min_ms": 131.25,
+      "max_ms": 172.09,
+      "std_ms": 11.43,
+      "throughput_fps": 6.18
+    },
+    "resnet34_unet": {
+      "runs": 20,
+      "mean_ms": 130.93,
+      "median_ms": 130.6,
+      "p95_ms": 138.7,
+      "p99_ms": 139.56,
+      "min_ms": 124.63,
+      "max_ms": 139.78,
+      "std_ms": 3.85,
+      "throughput_fps": 7.64
+    },
+    "xgboost_inference": {
+      "runs": 40,
+      "mean_ms": 2.96,
+      "median_ms": 2.9,
+      "p95_ms": 3.44,
+      "p99_ms": 3.49,
+      "min_ms": 2.69,
+      "max_ms": 3.5,
+      "std_ms": 0.21,
+      "throughput_fps": 337.63
+    },
+    "xgboost_shap_tree_explainer": {
+      "runs": 20,
+      "mean_ms": 44.77,
+      "median_ms": 43.99,
+      "p95_ms": 56.97,
+      "p99_ms": 58.45,
+      "min_ms": 32.52,
+      "max_ms": 58.82,
+      "std_ms": 8.17,
+      "throughput_fps": 22.34
+    },
+    "pennylane_vqc_4qubit": {
+      "runs": 20,
+      "mean_ms": 7.64,
+      "median_ms": 7.26,
+      "p95_ms": 10.09,
+      "p99_ms": 10.38,
+      "min_ms": 6.11,
+      "max_ms": 10.45,
+      "std_ms": 1.1,
+      "throughput_fps": 130.93
+    },
+    "end_to_end_multimodal_pipeline": {
+      "runs": 20,
+      "mean_ms": 771.25,
+      "median_ms": 765.42,
+      "p95_ms": 820.24,
+      "p99_ms": 851.78,
+      "min_ms": 732.68,
+      "max_ms": 859.66,
+      "std_ms": 28.81,
+      "throughput_fps": 1.3
+    }
+  },
+  "summary": {
+    "fastest_component": "XGBoost Tabular Inference",
+    "fastest_latency_mean_ms": 2.96,
+    "slowest_component": "YOLO11 SAHI Multi-Tile Inference",
+    "slowest_latency_mean_ms": 484.96,
+    "e2e_mean_latency_ms": 771.25,
+    "e2e_throughput_cases_per_sec": 1.3
+  }
+}

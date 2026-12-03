@@ -1,16 +1,18 @@
+import io
+import json
 import os
+import random
 import sys
 import tempfile
 import time
-import random
 import uuid
 from datetime import datetime, timezone
 
-import streamlit as st
-import streamlit.components.v1 as components
+import cv2
 import numpy as np
 import pandas as pd
-import cv2
+import streamlit as st
+import streamlit.components.v1 as components
 from PIL import Image
 
 # Add project root to sys.path
@@ -18,21 +20,26 @@ ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
+# Ensure backend/.env is loaded before importing backend services
+from dotenv import load_dotenv
+load_dotenv(os.path.join(ROOT_DIR, "backend", ".env"))
+
 GPS_COMPONENT_DIR = os.path.join(ROOT_DIR, "streamlit_gps_component")
 hardware_gps_bridge = components.declare_component("hardware_gps_bridge", path=GPS_COMPONENT_DIR)
 
 st.set_page_config(
-    page_title="AI-QTriage | Multimodal Emergency Injury Triage",
+    page_title="AI-QTriage | Multimodal Injury Research Prototype",
     page_icon="🩺",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
 # Custom Styling
-st.markdown("""
+st.markdown(
+    """
 <style>
     .main-header {
-        font-size: 2.2rem;
+        font-size: 2.1rem;
         font-weight: 800;
         background: linear-gradient(90deg, #38bdf8, #34d399, #a855f7);
         -webkit-background-clip: text;
@@ -41,1181 +48,1415 @@ st.markdown("""
     }
     .sub-header {
         color: #94a3b8;
-        font-size: 1rem;
-        margin-bottom: 1.5rem;
-    }
-    .metric-card {
-        background-color: #0f172a;
-        border: 1px solid #1e293b;
-        padding: 1rem;
-        border-radius: 0.75rem;
-        text-align: center;
+        font-size: 0.98rem;
+        margin-bottom: 1.2rem;
     }
     .disclaimer-box {
         background-color: rgba(120, 53, 15, 0.2);
         border: 1px solid #92400e;
         color: #fcd34d;
-        padding: 0.75rem;
-        border-radius: 0.5rem;
+        padding: 0.75rem 1rem;
+        border-radius: 0.6rem;
         font-size: 0.85rem;
         margin-bottom: 1rem;
     }
+    .footer-box {
+        margin-top: 2.5rem;
+        padding: 1rem;
+        border-top: 1px solid #1e293b;
+        text-align: center;
+        color: #94a3b8;
+        font-size: 0.85rem;
+        line-height: 1.6;
+    }
 </style>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
+
+# ---------------------------------------------------------------------------
+# Geolocation & Reverse Geocoding Helpers
+# ---------------------------------------------------------------------------
 @st.cache_data(ttl=600)
 def reverse_geocode_coords(lat: float, lon: float) -> str:
-    """Auto-detects physical incident address and city from satellite GPS coordinates via OpenStreetMap Nominatim API."""
+    """Resolve physical address from GPS coordinates via OpenStreetMap Nominatim API."""
     try:
         import urllib.request
-        import json
         url = f"https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat={float(lat):.5f}&lon={float(lon):.5f}"
-        req = urllib.request.Request(url, headers={'User-Agent': 'AI-QTriage-App/1.0'})
+        req = urllib.request.Request(url, headers={"User-Agent": "AI-QTriage-App/1.0"})
         with urllib.request.urlopen(req, timeout=3.0) as resp:
-            data = json.loads(resp.read().decode('utf-8'))
-            addr = data.get('address', {})
-            city = addr.get('city') or addr.get('town') or addr.get('suburb') or addr.get('county') or 'Bengaluru'
-            state = addr.get('state', 'Karnataka')
-            country = addr.get('country', 'India')
-            road = addr.get('road') or addr.get('neighbourhood') or ''
+            data = json.loads(resp.read().decode("utf-8"))
+            addr = data.get("address", {})
+            city = addr.get("city") or addr.get("town") or addr.get("suburb") or addr.get("county") or ""
+            state = addr.get("state", "")
+            country = addr.get("country", "")
+            road = addr.get("road") or addr.get("neighbourhood") or ""
             parts = [p for p in [road, city, state, country] if p]
             if parts:
                 return ", ".join(parts)
     except Exception:
         pass
-    return "Bengaluru, Karnataka, India"
+    return f"{float(lat):.4f}, {float(lon):.4f}"
+
 
 @st.cache_data(ttl=300)
 def fetch_live_network_location():
-    """Queries live network IP geolocation to get real latitude, longitude, and city/region/country."""
+    """Fallback IP geolocation when browser GPS is unavailable."""
     try:
         import urllib.request
-        import json
-        req = urllib.request.Request('http://ip-api.com/json/', headers={'User-Agent': 'Mozilla/5.0'})
+        req = urllib.request.Request("http://ip-api.com/json/", headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=3.0) as resp:
-            data = json.loads(resp.read().decode('utf-8'))
-            if data.get('status') == 'success':
-                lat = float(data['lat'])
-                lon = float(data['lon'])
-                city = data.get('city', '')
-                region = data.get('regionName', '')
-                country = data.get('country', '')
-                addr_str = f"{city}, {region}, {country}".strip(", ")
+            data = json.loads(resp.read().decode("utf-8"))
+            if data.get("status") == "success":
+                lat = float(data["lat"])
+                lon = float(data["lon"])
+                city = data.get("city", "")
+                region = data.get("regionName", "")
+                country = data.get("country", "")
+                addr_str = ", ".join([p for p in (city, region, country) if p])
                 return lat, lon, addr_str
     except Exception:
         pass
     return 12.9716, 77.5946, "Bengaluru, Karnataka, India"
 
-# Safe Lazy Model Loaders
-@st.cache_resource
-def load_yolo():
-    try:
-        from ml.vision.yolo_wrapper import YOLO11Detector
-        return YOLO11Detector()
-    except Exception as e:
-        st.warning(f"YOLO11 Model Initialization Warning: {str(e)}")
+
+def render_gps_selector(key_prefix: str = "main"):
+    """Shared GPS capture & map component synced to session state."""
+    gps_enable = st.checkbox(
+        "Attach Incident GPS Coordinates (Browser Chip / Manual)",
+        value=True,
+        key=f"{key_prefix}_gps_enable",
+    )
+    if not gps_enable:
+        st.session_state["sos_user_location"] = {
+            "latitude": None,
+            "longitude": None,
+            "location_label": "GPS Disabled by User",
+            "maps_url": None,
+            "source": "disabled",
+        }
         return None
 
-@st.cache_resource
-def load_effnet():
+    gps_val = hardware_gps_bridge(key=f"{key_prefix}_hw_gps_bridge", default=None)
+    if gps_val and isinstance(gps_val, dict):
+        h_lat = gps_val.get("lat")
+        h_lon = gps_val.get("lon")
+        h_ts = gps_val.get("timestamp")
+        if h_lat is not None and h_lon is not None and h_ts is not None:
+            if h_ts != st.session_state.get("last_hw_gps_ts") or "gps_lat" not in st.session_state:
+                st.session_state["last_hw_gps_ts"] = h_ts
+                st.session_state["gps_lat"] = float(h_lat)
+                st.session_state["gps_lon"] = float(h_lon)
+                st.session_state["incident_address"] = reverse_geocode_coords(h_lat, h_lon)
+                st.rerun()
+
+    if "gps_lat" not in st.session_state or "gps_lon" not in st.session_state:
+        live_lat, live_lon, addr = fetch_live_network_location()
+        st.session_state["gps_lat"] = live_lat
+        st.session_state["gps_lon"] = live_lon
+        st.session_state["incident_address"] = addr
+
+    def _fetch_live_cb():
+        live_lat, live_lon, _ = fetch_live_network_location()
+        st.session_state["gps_lat"] = live_lat
+        st.session_state["gps_lon"] = live_lon
+        st.session_state["incident_address"] = reverse_geocode_coords(live_lat, live_lon)
+
+    def _update_addr_cb():
+        lat_v = st.session_state.get("gps_lat", 12.9716)
+        lon_v = st.session_state.get("gps_lon", 77.5946)
+        st.session_state["incident_address"] = reverse_geocode_coords(lat_v, lon_v)
+
+    col_lat, col_lon = st.columns(2)
+    with col_lat:
+        gps_lat = st.number_input(
+            "GPS Latitude",
+            value=float(st.session_state["gps_lat"]),
+            format="%.5f",
+            key=f"{key_prefix}_lat_input",
+            on_change=lambda: st.session_state.update(
+                {"gps_lat": st.session_state[f"{key_prefix}_lat_input"]}
+            ) or _update_addr_cb(),
+        )
+        st.session_state["gps_lat"] = float(gps_lat)
+    with col_lon:
+        gps_lon = st.number_input(
+            "GPS Longitude",
+            value=float(st.session_state["gps_lon"]),
+            format="%.5f",
+            key=f"{key_prefix}_lon_input",
+            on_change=lambda: st.session_state.update(
+                {"gps_lon": st.session_state[f"{key_prefix}_lon_input"]}
+            ) or _update_addr_cb(),
+        )
+        st.session_state["gps_lon"] = float(gps_lon)
+
+    col_addr, col_btn = st.columns([3, 1])
+    with col_addr:
+        incident_address = st.text_input(
+            "Incident Address / Location Label",
+            value=str(st.session_state.get("incident_address", "")),
+            key=f"{key_prefix}_addr_input",
+        )
+        st.session_state["incident_address"] = incident_address
+    with col_btn:
+        st.write("")
+        st.write("")
+        st.button("Detect Network GPS", on_click=_fetch_live_cb, key=f"{key_prefix}_net_gps")
+
+    maps_url = f"https://maps.google.com/?q={gps_lat:.5f},{gps_lon:.5f}"
+    st.markdown(f"📍 **Active GPS Pin:** [{incident_address} ({gps_lat:.5f}, {gps_lon:.5f})]({maps_url})")
+    st.map(pd.DataFrame({"lat": [gps_lat], "lon": [gps_lon]}), zoom=12, height=150)
+
+    geo_payload = {
+        "latitude": float(gps_lat),
+        "longitude": float(gps_lon),
+        "accuracy_m": 25.0,
+        "location_label": f"{incident_address} ({gps_lat:.5f}, {gps_lon:.5f})" if incident_address else f"{gps_lat:.5f}, {gps_lon:.5f}",
+        "maps_url": maps_url,
+        "source": "streamlit_gps",
+    }
+    st.session_state["sos_user_location"] = geo_payload
+    return geo_payload
+
+
+# ---------------------------------------------------------------------------
+# Backend Integration Helpers
+# ---------------------------------------------------------------------------
+def get_db_safe():
+    """Return MongoDB handle or (None, error_message)."""
     try:
-        from ml.vision.efficientnet_wrapper import EfficientNetV2Classifier
-        return EfficientNetV2Classifier()
-    except Exception as e:
-        st.warning(f"EfficientNetV2 Model Initialization Warning: {str(e)}")
+        from backend.database.connection import get_database
+        return get_database(), None
+    except Exception as exc:
+        return None, str(exc)
+
+
+def resolve_artifact_path(url_or_path: str | None) -> str | None:
+    """Resolve `/uploads/<file>` or relative path to an existing local file path."""
+    if not url_or_path:
+        return None
+    if os.path.exists(url_or_path):
+        return url_or_path
+    if str(url_or_path).startswith("/uploads/"):
+        from backend.main import UPLOAD_DIR
+        candidate = os.path.join(UPLOAD_DIR, os.path.basename(url_or_path))
+        if os.path.exists(candidate):
+            return candidate
+    rel_candidate = os.path.join(ROOT_DIR, str(url_or_path).lstrip("/"))
+    if os.path.exists(rel_candidate):
+        return rel_candidate
+    return None
+
+
+def map_questionnaire_to_canonical(
+    location: str,
+    mechanism_label: str,
+    pain_level: int,
+    bleeding_label: str,
+    depth_label: str,
+    weight_label: str,
+    movement_label: str,
+    crack_pop: bool,
+    debris: bool,
+    numbness: bool,
+    tetanus: str,
+) -> dict:
+    """Convert readable UI labels into canonical values expected by MultimodalFeatureFusion."""
+    mech_lower = mechanism_label.lower()
+    if "sharp" in mech_lower or "cut" in mech_lower:
+        cause = "sharp_object"
+    elif "fall" in mech_lower:
+        cause = "fall"
+    elif "impact" in mech_lower or "blunt" in mech_lower:
+        cause = "direct_impact"
+    elif "twist" in mech_lower or "sport" in mech_lower or "sprain" in mech_lower:
+        cause = "sports"
+    else:
+        cause = "other"
+
+    bleed_lower = bleeding_label.lower()
+    if "severe" in bleed_lower:
+        bleeding = "heavy"
+    elif "active" in bleed_lower or "moderate" in bleed_lower:
+        bleeding = "yes"
+    elif "controlled" in bleed_lower or "surface" in bleed_lower:
+        bleeding = "mild"
+    else:
+        bleeding = "no"
+
+    wb_lower = weight_label.lower()
+    if "no," in wb_lower or "unable" in wb_lower:
+        weight_bearing = "no"
+    elif "partial" in wb_lower:
+        weight_bearing = "partial"
+    else:
+        weight_bearing = "yes"
+
+    mov_lower = movement_label.lower()
+    if "severe" in mov_lower or "inability" in mov_lower:
+        movement = "severe"
+    elif "moderate" in mov_lower or "mild" in mov_lower:
+        movement = "limited"
+    else:
+        movement = "none"
+
+    return {
+        "location": location,
+        "cause": cause,
+        "injury_mechanism_label": mechanism_label,
+        "direct_impact": "yes" if ("impact" in mech_lower or "blunt" in mech_lower or "fall" in mech_lower) else "no",
+        "pain_level": int(pain_level),
+        "bleeding": bleeding,
+        "bleeding_label": bleeding_label,
+        "wound_depth": depth_label,
+        "weight_bearing": weight_bearing,
+        "weight_bearing_label": weight_label,
+        "movement": movement,
+        "movement_label": movement_label,
+        "crack_pop": "yes" if crack_pop else "no",
+        "foreign_debris": "yes" if debris else "no",
+        "numbness": "yes" if numbness else "no",
+        "tetanus_status": tetanus,
+    }
+
+
+def compute_live_vqc_qubit_details(case_data: dict) -> dict | None:
+    """Compute real 4-qubit Pauli-Z expectations and probabilities from VQCClassifier."""
+    try:
+        from ml.classifiers.vqc_classifier import VQCClassifier
+        from ml.fusion.feature_fusion import MultimodalFeatureFusion
+        from ml.models.canonical_paths import VQC_DIR
+
+        vqc = VQCClassifier(VQC_DIR)
+        fusion = MultimodalFeatureFusion()
+        _, vec, _ = fusion.fuse_features(
+            {
+                "vision_analysis": {
+                    "classification": (case_data.get("visible_injury") or {}).get("classification"),
+                    "segmentation": {
+                        "affected_ratio": (case_data.get("visible_injury") or {}).get("affected_ratio"),
+                        "segmentation_reliable": bool((case_data.get("visible_injury") or {}).get("segmentation_reliable", False)),
+                    },
+                } if case_data.get("visible_injury") else {},
+                "questionnaire": case_data.get("questionnaire") or {},
+                "sensor_summary": case_data.get("sensor_summary") if case_data.get("sensor_available") else {},
+            }
+        )
+        x_in = np.asarray(vec, dtype=np.float64).reshape(1, -1)
+        x_scaled = vqc.scaler.transform(x_in)
+        x_pca = np.clip(vqc.pca.transform(x_scaled)[0], -3.0, 3.0)
+        pauli_z = [float(v) for v in vqc.circuit(vqc.q_weights, x_pca)]
+        pred_idx, probs = vqc.predict(vec)
+        return {
+            "pauli_z": pauli_z,
+            "pca": [float(v) for v in x_pca],
+            "probs": [float(p) for p in probs],
+            "pred_class": ["LOW", "MODERATE", "HIGH"][int(pred_idx)],
+            "circuit": vqc.circuit_spec(),
+        }
+    except Exception:
         return None
 
-@st.cache_resource
-def load_unet():
+
+def parse_uploaded_sensor_csv(uploaded_file):
+    """Run real 50 Hz sensor processor if full IMU schema matches, or summarize peak-G CSV gracefully."""
+    uploaded_file.seek(0)
+    raw_bytes = uploaded_file.read()
+    suffix = ".json" if uploaded_file.name.lower().endswith(".json") else ".csv"
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+        tmp.write(raw_bytes)
+        tmp_path = tmp.name
+
     try:
-        from ml.vision.unet_wrapper import UNetSegmenter
-        return UNetSegmenter()
-    except Exception as e:
-        return None
+        from ml.sensor.sensor_processor import process_sensor_data
+        summary = process_sensor_data(tmp_path)
+        df = pd.read_json(io.BytesIO(raw_bytes)) if suffix == ".json" else pd.read_csv(io.BytesIO(raw_bytes))
+        cols_lower = {str(c).strip().lower(): c for c in df.columns}
+        ax_c = cols_lower.get("accelerometer_x") or cols_lower.get("accel_x")
+        ay_c = cols_lower.get("accelerometer_y") or cols_lower.get("accel_y")
+        az_c = cols_lower.get("accelerometer_z") or cols_lower.get("accel_z")
+        t_c = cols_lower.get("timestamp")
+        chart_df = None
+        if ax_c and ay_c and az_c:
+            mag_g = np.sqrt(df[ax_c].values ** 2 + df[ay_c].values ** 2 + df[az_c].values ** 2) / 9.80665
+            t_vals = pd.to_numeric(df[t_c], errors="coerce").fillna(0).values if t_c else np.arange(len(mag_g)) / 50.0
+            t_rel = t_vals - t_vals[0]
+            if len(t_rel) > 1 and np.mean(np.diff(t_rel)) > 1.0:
+                t_rel = t_rel / 1000.0
+            chart_df = pd.DataFrame({"Time (s)": t_rel, "G-Force (g)": mag_g}).set_index("Time (s)")
+        return summary, chart_df, None
+    except Exception as real_err:
+        # Fallback parser for custom summary CSVs
+        try:
+            df = pd.read_csv(io.BytesIO(raw_bytes))
+            cols_lower = {str(c).strip().lower(): c for c in df.columns}
+            g_col = next((cols_lower[c] for c in cols_lower if "peak_g" in c or "g_force" in c), None)
+            s_col = next((cols_lower[c] for c in cols_lower if "stabilization" in c or "stab" in c), None)
+            if g_col and s_col:
+                peak_g = float(pd.to_numeric(df[g_col], errors="coerce").dropna().iloc[0])
+                stab = float(pd.to_numeric(df[s_col], errors="coerce").dropna().iloc[0])
+                t_rel = np.linspace(0, max(3.0, stab + 1.5), 100)
+                g_curve = 1.0 + (peak_g - 1.0) * np.exp(-((t_rel - 1.0) ** 2) / 0.08)
+                chart_df = pd.DataFrame({"Time (s)": t_rel, "G-Force (g)": g_curve}).set_index("Time (s)")
+                summary = {
+                    "peak_g_force": round(peak_g, 2),
+                    "post_impact_stabilization_seconds": round(stab, 2),
+                    "pre_impact_delta_v": round(peak_g * 0.8, 2),
+                    "optical_lux_drop": False,
+                    "sample_count": int(len(df)),
+                    "source_type": "uploaded_summary_csv",
+                    "predicted_motion_class": "fall" if peak_g >= 4.0 else "normal_activity",
+                    "motion_confidence": None,
+                }
+                return summary, chart_df, f"Used summary CSV fallback ({real_err})"
+            return None, None, str(real_err)
+        except Exception as exc:
+            return None, None, str(exc)
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
 
 
+# ---------------------------------------------------------------------------
+# Shared SHAP Display & Interactive Case View (Matches Next.js Components)
+# ---------------------------------------------------------------------------
+def render_shap_display(shap_list: list, target_class: str = "HIGH", base_value=None, final_margin=None):
+    st.subheader("TreeSHAP Feature Attributions")
+    positive_drivers = [s for s in shap_list if float(s.get("shap_value", 0)) > 0]
+    negative_drivers = [s for s in shap_list if float(s.get("shap_value", 0)) < 0]
+
+    col_pos, col_neg = st.columns(2)
+    with col_pos:
+        st.markdown(f"#### 🔴 Top Risk Drivers (Escalated `{target_class}`)")
+        if positive_drivers:
+            for item in positive_drivers[:5]:
+                st.markdown(
+                    f"- **`{item['feature']}`**: `+{float(item['shap_value']):.3f}`  \n"
+                    f"  *{item.get('description', '')}*"
+                )
+        else:
+            st.info("No positive drivers pushed this class margin higher.")
+
+    with col_neg:
+        st.markdown("#### 🟢 Top Mitigating Factors (Dampened Margin)")
+        if negative_drivers:
+            for item in negative_drivers[:5]:
+                st.markdown(
+                    f"- **`{item['feature']}`**: `{float(item['shap_value']):.3f}`  \n"
+                    f"  *{item.get('description', '')}*"
+                )
+        else:
+            st.info("No active mitigating features lowered the class margin.")
+
+    if base_value is not None and final_margin is not None:
+        feat_sum = sum(float(s.get("shap_value", 0)) for s in shap_list)
+        st.caption(
+            f"Mathematical Additivity: Base ({float(base_value):+.3f}) + Sum(23 SHAP) ({feat_sum:+.3f}) "
+            f"= Final Logit Margin ({float(final_margin):+.3f})"
+        )
+
+    df_shap = pd.DataFrame(
+        [
+            {"Feature": item["feature"], "SHAP Contribution": round(float(item["shap_value"]), 4)}
+            for item in shap_list
+        ]
+    ).set_index("Feature")
+    st.bar_chart(df_shap)
+
+
+def render_sos_panel(case_id: str, case_data: dict, key_prefix: str = "case_sos"):
+    """Interactive Emergency SOS Countdown + GPS + Twilio SMS panel matching SafetyGuidance.tsx."""
+    from backend.main import abort_sos_alert, get_sos_config, respond_demo_sos, trigger_demo_sos, SOSDemoTriggerSchema, SOSDemoRespondSchema
+    from backend.services.sos_service import SOSCountdownService
+
+    st.subheader("🚨 Emergency SOS & Location Dispatch")
+    tw_cfg = get_sos_config()
+    col_geo, col_ctrl = st.columns([1.1, 1])
+
+    with col_geo:
+        geo = render_gps_selector(key_prefix=key_prefix)
+
+    with col_ctrl:
+        st.markdown("#### Alert Transmission Mode")
+        mode_choice = st.radio(
+            "Select Dispatch Mode",
+            ["Local Simulation (Countdown Test)", "Twilio SMS Test (Live Mobile Alert)"],
+            index=1 if tw_cfg.get("configured") else 0,
+            key=f"{key_prefix}_mode",
+        )
+        sos_mode = "twilio_test" if "Twilio" in mode_choice else "local_demo"
+
+        if tw_cfg.get("configured"):
+            sid_sfx = tw_cfg.get("account_sid_suffix") or "configured"
+            st.caption(
+                f"Twilio Config Ready (SID `{sid_sfx}` | Sender & Contact Configured) — "
+                "Indian +91 trial accounts automatically fall back to TRAI/DLT template `sms_account_alerts`."
+            )
+        else:
+            st.warning("Twilio credentials not active in `backend/.env`. Live SMS mode requires active credentials.")
+
+        sos_svc = SOSCountdownService()
+        try:
+            sos_state = sos_svc.get_sos_status(case_id)
+        except Exception:
+            sos_state = {"status": case_data.get("sos_status", "inactive")}
+
+        cur_status = sos_state.get("status") or case_data.get("sos_status") or "inactive"
+        rem_secs = sos_state.get("remaining_seconds", 0)
+
+        if cur_status in ("countdown", "triggered"):
+            st.error(f"⏱️ **EMERGENCY COUNTDOWN ACTIVE** ({rem_secs:.0f}s remaining)")
+            c_safe, c_now = st.columns(2)
+            with c_safe:
+                if st.button("🟢 I Am Safe (Cancel Alert)", key=f"{key_prefix}_safe", width="stretch"):
+                    respond_demo_sos(case_id, SOSDemoRespondSchema(user_response="safe", mode=sos_mode))
+                    st.rerun()
+            with c_now:
+                if st.button("🚨 Send Alert Now", type="primary", key=f"{key_prefix}_send_now", width="stretch"):
+                    payload = SOSDemoRespondSchema(
+                        user_response="no_response",
+                        mode=sos_mode,
+                        latitude=geo.get("latitude") if geo else None,
+                        longitude=geo.get("longitude") if geo else None,
+                        location_label=geo.get("location_label") if geo else None,
+                        maps_url=geo.get("maps_url") if geo else None,
+                    )
+                    res = respond_demo_sos(case_id, payload)
+                    st.session_state[f"{key_prefix}_last_res"] = res
+                    st.rerun()
+            if st.button("Refresh Countdown", key=f"{key_prefix}_refresh"):
+                st.rerun()
+        else:
+            if st.button(
+                f"🚨 Trigger Emergency SOS Countdown ({'Twilio SMS' if sos_mode == 'twilio_test' else 'Local Simulation'})",
+                type="primary",
+                key=f"{key_prefix}_trigger",
+                width="stretch",
+            ):
+                if sos_mode == "twilio_test" and (not geo or geo.get("latitude") is None):
+                    st.error("Twilio SMS requires GPS coordinates. Enable GPS above first.")
+                else:
+                    try:
+                        trig = SOSDemoTriggerSchema(
+                            mode=sos_mode,
+                            latitude=geo.get("latitude") if geo else None,
+                            longitude=geo.get("longitude") if geo else None,
+                            accuracy_m=geo.get("accuracy_m") if geo else None,
+                            location_label=geo.get("location_label") if geo else None,
+                            maps_url=geo.get("maps_url") if geo else None,
+                        )
+                        trigger_demo_sos(case_id, trig)
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"SOS trigger error: {exc}")
+
+        # Status Receipt / Failure Diagnostics
+        sid = sos_state.get("twilio_message_sid") or case_data.get("sos_twilio_sid")
+        prov = sos_state.get("provider_status") or sos_state.get("delivery_status") or case_data.get("sos_delivery_status")
+        fail_reason = sos_state.get("failure_reason") or case_data.get("sos_failure_reason")
+        err_code = sos_state.get("twilio_error_code") or case_data.get("sos_twilio_error_code")
+
+        if cur_status in ("TWILIO_REQUEST_QUEUED", "delivered", "sent", "twilio_accepted") and sid:
+            st.success(
+                f"✅ **Twilio SMS Dispatched** | SID: `{sid}` | Provider Status: `{prov or 'queued'}`"
+            )
+        elif cur_status == "LOCAL_SIMULATION":
+            st.info("ℹ️ **Local Simulation Complete** — Countdown event logged without calling Twilio.")
+        elif cur_status in ("cancelled", "aborted"):
+            st.success("🟢 **SOS Cancelled** — User confirmed safe.")
+        elif cur_status == "TWILIO_FAILED" or fail_reason:
+            st.error(f"❌ **Twilio Transmission Failed** {f'(Error {err_code})' if err_code else ''}: {fail_reason}")
+
+
+def render_case_details(case_id: str, case_data: dict, key_prefix: str = "active"):
+    """Render full 6-section multimodal assessment view matching Next.js `/cases/[id]`."""
+    is_demo = bool(case_data.get("is_demo"))
+    created_at = case_data.get("created_at")
+    st.markdown("---")
+
+    # Section 0: Clinical Governance Gate Banner
+    top_cols = st.columns([2.2, 1])
+    with top_cols[0]:
+        badge_demo = " | `SYNTHETIC DEMONSTRATION`" if is_demo else " | `REAL UPLOADED CASE`"
+        st.markdown(f"### Case Assessment: `{case_id}` {badge_demo}")
+    with top_cols[1]:
+        st.caption(f"Timestamp: `{created_at}` | Status: `{case_data.get('status', 'analyzed')}`")
+
+    if case_data.get("requires_human_review", True):
+        st.warning(
+            "**Clinical Governance Gate Active:** Human clinician review required. "
+            "Automated assessment is a research prototype output and is NOT a validated clinical diagnosis."
+        )
+
+    # ------------------------------------------------------------------
+    # Section 1: Computer Vision Pipeline (YOLO11 + U-Net + EffNet + Grad-CAM)
+    # ------------------------------------------------------------------
+    st.header("Section 1: Computer Vision Analysis")
+    vis = case_data.get("visible_injury") or {}
+
+    if not vis:
+        st.info("No injury photograph was attached to this case (Option A zero-masking applied for vision features).")
+    else:
+        yolo_find = vis.get("yolo_finding") or vis.get("finding") or ("None detected" if vis.get("yolo_finding_detected") is False else "Unavailable")
+        yolo_conf = vis.get("yolo_confidence") if vis.get("yolo_confidence") is not None else vis.get("confidence")
+        is_ood = vis.get("classifier_status") == "OUT_OF_DISTRIBUTION"
+        clf_find = "Withheld (OOD)" if is_ood else (vis.get("classifier_finding") or vis.get("classifier_status") or "Unavailable")
+        clf_prob = vis.get("classifier_probability")
+        seg_valid = vis.get("segmentation_status") == "VALID" and vis.get("affected_ratio") is not None
+        seg_area = f"{float(vis['affected_ratio']) * 100:.1f}%" if seg_valid else "Unavailable"
+
+        if vis.get("vision_disagreement") or is_ood:
+            st.error(
+                f"⚖️ **Vision Hypothesis Conflict / Human Review Flag:** "
+                f"{vis.get('disagreement_policy', {}).get('rule') or 'YOLO11 and EfficientNetV2 diverged or flagged OOD.'}"
+            )
+
+        m1, m2, m3 = st.columns(3)
+        with m1:
+            st.metric("YOLO11 Detection", str(yolo_find).capitalize(), f"{float(yolo_conf)*100:.1f}% conf" if yolo_conf is not None else "No bbox")
+        with m2:
+            st.metric("EfficientNetV2 Classifier", str(clf_find).capitalize(), f"{float(clf_prob)*100:.1f}% prob" if (clf_prob is not None and not is_ood) else vis.get("classifier_status", ""))
+        with m3:
+            st.metric("ResNet34-U-Net Wound Area", seg_area, f"Status: {vis.get('segmentation_status', 'N/A')}")
+
+        orig_path = resolve_artifact_path(vis.get("image_url") or case_data.get("image_reference"))
+        mask_path = resolve_artifact_path(vis.get("mask_url") or vis.get("mask_path"))
+        grad_path = resolve_artifact_path(vis.get("overlay_url")) if vis.get("gradcam_overlay_generated") else None
+
+        # Draw YOLO bounding boxes on original image copy
+        yolo_overlay_rgb = None
+        if orig_path:
+            img_bgr = cv2.imread(orig_path)
+            if img_bgr is not None:
+                yolo_overlay_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
+                detections = vis.get("all_detections") or (
+                    [{"finding": yolo_find, "confidence": yolo_conf or 0.0, "bounding_box": vis["bounding_box"]}]
+                    if vis.get("bounding_box") and vis.get("yolo_finding_detected")
+                    else []
+                )
+                color_map = {"cut": (255, 0, 0), "laceration": (255, 0, 0), "abrasion": (255, 140, 0), "bruise": (255, 191, 0), "burn": (160, 32, 240)}
+                for det in detections:
+                    box = det.get("bounding_box")
+                    if not box or len(box) < 4:
+                        continue
+                    c = color_map.get(str(det.get("finding", "")).lower(), (0, 255, 255))
+                    x1, y1, x2, y2 = [int(v) for v in box[:4]]
+                    cv2.rectangle(yolo_overlay_rgb, (x1, y1), (x2, y2), c, 3)
+                    cv2.putText(
+                        yolo_overlay_rgb,
+                        f"{str(det.get('finding', '')).upper()} ({int(float(det.get('confidence', 0))*100)}%)",
+                        (x1, max(18, y1 - 6)),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.6,
+                        c,
+                        2,
+                    )
+
+        tab_det, tab_cam, tab_seg, tab_sbs = st.tabs([
+            "🎯 YOLO11 Detection",
+            "🔥 Grad-CAM Saliency",
+            "🟣 ResNet34-U-Net Mask",
+            "🔀 Side-by-Side",
+        ])
+        with tab_det:
+            if yolo_overlay_rgb is not None:
+                st.image(yolo_overlay_rgb, caption="YOLO11 Multi-Lesion Spatial Detection", width="stretch")
+            else:
+                st.info("Original image artifact unavailable.")
+        with tab_cam:
+            if grad_path:
+                st.image(grad_path, caption="Grad-CAM Overlay — MODEL VISUALIZATION (NOT CLINICAL EXPLANATION)", width="stretch")
+            else:
+                st.warning(
+                    f"**Grad-CAM Heatmap Withheld** (`{vis.get('gradcam_explanation_status', 'WITHHELD')}`): "
+                    f"{vis.get('gradcam_withheld_reason') or 'Saliency maps are withheld on OOD, low-quality, or low-confidence predictions to avoid false reassurance.'}"
+                )
+        with tab_seg:
+            if mask_path:
+                st.image(mask_path, caption=f"ResNet34-U-Net Binary Wound Mask (Status: {vis.get('segmentation_status')})", width="stretch")
+                st.caption(vis.get("segmentation_reason") or "")
+            else:
+                st.info("Segmentation mask unavailable.")
+        with tab_sbs:
+            s1, s2, s3 = st.columns(3)
+            with s1:
+                if yolo_overlay_rgb is not None:
+                    st.image(yolo_overlay_rgb, caption="YOLO11 Detection", width="stretch")
+            with s2:
+                if mask_path:
+                    st.image(mask_path, caption="U-Net Binary Mask", width="stretch")
+            with s3:
+                if grad_path:
+                    st.image(grad_path, caption="Grad-CAM Saliency", width="stretch")
+                else:
+                    st.info("Grad-CAM Withheld")
+
+    # ------------------------------------------------------------------
+    # Section 2: Questionnaire & Sensor Telemetry Summary
+    # ------------------------------------------------------------------
+    st.markdown("---")
+    st.header("Section 2: Symptom Questionnaire & 50 Hz Sensor Telemetry")
+    c_q, c_s = st.columns(2)
+    with c_q:
+        st.subheader("📋 Symptom Responses")
+        q_answers = (case_data.get("questionnaire") or {}).get("answers") or {}
+        if q_answers:
+            q_df = pd.DataFrame([{"Field": k, "Value": str(v)} for k, v in q_answers.items() if v is not None]).set_index("Field")
+            st.table(q_df)
+            if (case_data.get("questionnaire") or {}).get("voice_transcript"):
+                st.info(f"🎙️ **Voice Transcript:** {case_data['questionnaire']['voice_transcript']}")
+        else:
+            st.info("No questionnaire answers submitted.")
+
+    with c_s:
+        st.subheader("📱 IMU Motion Telemetry")
+        sensor = case_data.get("sensor_summary") or {}
+        if case_data.get("sensor_available") and sensor:
+            sm1, sm2, sm3 = st.columns(3)
+            with sm1:
+                st.metric("Peak Acceleration", f"{sensor.get('peak_g_force', 'N/A')} g")
+            with sm2:
+                stab = sensor.get("post_impact_stabilization_seconds")
+                st.metric("Stabilization Time", f"{stab} s" if stab is not None else "N/A")
+            with sm3:
+                m_cls = sensor.get("predicted_motion_class") or "Unclassified"
+                m_conf = sensor.get("motion_confidence")
+                st.metric("Motion Class", str(m_cls).replace("_", " ").title(), f"{float(m_conf)*100:.1f}%" if m_conf is not None else None)
+            if sensor.get("events"):
+                st.dataframe(pd.DataFrame(sensor["events"]), width="stretch")
+        else:
+            st.info("Sensor telemetry omitted/skipped (Option A: `sensor_present = 0.0`, no synthetic values fabricated).")
+
+    # ------------------------------------------------------------------
+    # Section 3: Multimodal XGBoost + Experimental 4-Qubit VQC + SHAP
+    # ------------------------------------------------------------------
+    st.markdown("---")
+    st.header("Section 3: Multimodal Fusion, Rules Engine & Hybrid AI–Quantum Models")
+
+    rule_cat = case_data.get("rule_derived_category") or "MODERATE"
+    badge = "🔴" if rule_cat == "HIGH" else ("🟡" if rule_cat == "MODERATE" else "🟢")
+    st.markdown(f"### Rule-Derived Research Category: {badge} **`{rule_cat}`**")
+    if case_data.get("justification"):
+        st.caption(f"**Rule Justification:** {case_data['justification']}")
+
+    xgb_pred = case_data.get("xgboost_prediction") or {}
+    vqc_pred = case_data.get("quantum_prediction") or {}
+    vqc_live = compute_live_vqc_qubit_details(case_data)
+
+    col_xgb, col_vqc = st.columns(2)
+    with col_xgb:
+        st.markdown("#### 🌳 Primary Classical Model (XGBoost)")
+        xgb_prob = xgb_pred.get("probability")
+        st.metric(
+            "Predicted Research Class",
+            xgb_pred.get("class", "Unavailable"),
+            f"Probability: {float(xgb_prob)*100:.1f}%" if xgb_prob is not None else None,
+        )
+        st.caption(
+            f"Model: `{xgb_pred.get('model_version', 'v1.2.0')}` | Features: `23` | "
+            f"Modalities: `{', '.join(case_data.get('modalities_used') or [])}` | "
+            f"Provenance: `{xgb_pred.get('data_provenance', 'SYNTHETIC')}`"
+        )
+
+    with col_vqc:
+        st.markdown("#### ⚛️ Experimental 4-Qubit PennyLane VQC (`Excluded from Main Decision`)")
+        st.metric(
+            "Experimental Quantum Class",
+            vqc_pred.get("class") or "Unavailable",
+            f"Status: {vqc_pred.get('status', 'EXPERIMENTAL_ONLY')}",
+        )
+        if vqc_live:
+            pz_df = pd.DataFrame(
+                {
+                    "Qubit": [f"Qubit {i}" for i in range(4)],
+                    "PCA Input (rad)": [round(v, 3) for v in vqc_live["pca"]],
+                    "Pauli-Z <Z>": [round(v, 4) for v in vqc_live["pauli_z"]],
+                }
+            ).set_index("Qubit")
+            st.table(pz_df)
+        elif vqc_pred.get("pca_features"):
+            st.caption(f"PCA 4 Components: `{[round(float(x), 3) for x in vqc_pred['pca_features']]}`")
+        if vqc_pred.get("error"):
+            st.caption(f"VQC Note: `{vqc_pred['error']}`")
+
+    shaps = case_data.get("shap_explanations") or []
+    if shaps:
+        render_shap_display(
+            shaps,
+            target_class=xgb_pred.get("class", "HIGH"),
+            base_value=case_data.get("shap_base_value"),
+            final_margin=case_data.get("shap_final_margin"),
+        )
+
+    # ------------------------------------------------------------------
+    # Section 4: Gemini First Aid + Interactive Emergency SOS
+    # ------------------------------------------------------------------
+    st.markdown("---")
+    st.header("Section 4: Grounded First-Aid Guidance & Emergency SOS")
+    fa = case_data.get("first_aid_guidance") or {}
+    guidance = fa.get("guidance") or {}
+    provider = fa.get("provider", "rule_based")
+
+    if provider == "gemini":
+        st.success(f"✨ **Google Gemini First-Aid Active** (`{fa.get('model', 'gemini-2.5-flash')}` | Evidence Hash: `{fa.get('evidence_hash', '')}`)")
+    else:
+        st.info(f"ℹ️ **Rule-Based First-Aid Active** ({fa.get('fallback_reason', 'Deterministic safety template')})")
+
+    g1, g2 = st.columns(2)
+    with g1:
+        st.markdown("#### Immediate Pre-Clinical First-Aid Steps")
+        for idx, step in enumerate(guidance.get("immediate_first_aid_steps") or fa.get("immediate_steps") or [], 1):
+            st.markdown(f"{idx}. {step}")
+        with st.expander("Actions to Avoid & Symptoms to Monitor"):
+            st.markdown("**Avoid:**")
+            for a in guidance.get("actions_to_avoid") or fa.get("avoid") or []:
+                st.markdown(f"- {a}")
+            st.markdown("**Monitor:**")
+            for m in guidance.get("symptoms_to_monitor") or fa.get("monitor") or []:
+                st.markdown(f"- {m}")
+    with g2:
+        sos_assess = guidance.get("sos_assessment") or fa.get("sos_assessment")
+        if sos_assess:
+            st.markdown(f"#### Gemini SOS Assessment: `{sos_assess.get('status', '')}`")
+            st.write(sos_assess.get("recommended_action", ""))
+            st.caption(sos_assess.get("multimodal_rationale", ""))
+        for warn in guidance.get("urgent_evaluation_warning") or fa.get("urgent_warning_signs") or []:
+            st.error(f"⚠️ {warn}")
+
+    st.markdown("---")
+    render_sos_panel(case_id, case_data, key_prefix=f"{key_prefix}_{case_id[:8]}")
+
+    # ------------------------------------------------------------------
+    # Section 5: Technical Audit & Downloads (PDF, JSON, HL7 FHIR R4)
+    # ------------------------------------------------------------------
+    st.markdown("---")
+    st.header("Section 5: Technical Audit & Standards Exports")
+    if case_data.get("counterfactual_analysis"):
+        with st.expander("Counterfactual Decision Boundary Sweeps"):
+            st.json(case_data["counterfactual_analysis"])
+    if case_data.get("uncertainty_reasons"):
+        with st.expander(f"Uncertainty Analysis ({case_data.get('uncertainty_level', 'MODERATE')})"):
+            for r in case_data["uncertainty_reasons"]:
+                st.markdown(f"- {r}")
+
+    render_case_export_buttons(case_id, key_prefix=f"{key_prefix}_{case_id[:8]}")
+
+
+def render_case_export_buttons(case_id: str, key_prefix: str = "exp"):
+    """Download buttons for Printable PDF, JSON Report, and HL7 FHIR R4 Bundle."""
+    from backend.services.report_service import ResearchReportGenerator
+
+    gen = ResearchReportGenerator()
+    e1, e2, e3 = st.columns(3)
+    with e1:
+        try:
+            pdf_bytes = gen.generate_pdf_bytes(case_id)
+            st.download_button(
+                "📄 Download Printable PDF Report",
+                data=pdf_bytes,
+                file_name=f"report_{case_id}.pdf",
+                mime="application/pdf",
+                key=f"{key_prefix}_pdf",
+                width="stretch",
+            )
+        except Exception as exc:
+            st.error(f"PDF export unavailable: {exc}")
+    with e2:
+        try:
+            rep_json = json.dumps(gen.compile_report_data(case_id), indent=2, default=str)
+            st.download_button(
+                "🧾 Download JSON Report",
+                data=rep_json,
+                file_name=f"report_{case_id}.json",
+                mime="application/json",
+                key=f"{key_prefix}_json",
+                width="stretch",
+            )
+        except Exception as exc:
+            st.error(f"JSON export unavailable: {exc}")
+    with e3:
+        try:
+            fhir_json = json.dumps(gen.generate_fhir_bundle(case_id), indent=2, default=str)
+            st.download_button(
+                "🏥 Export HL7 FHIR R4 Bundle",
+                data=fhir_json,
+                file_name=f"fhir_bundle_{case_id}.json",
+                mime="application/json",
+                key=f"{key_prefix}_fhir",
+                width="stretch",
+            )
+        except Exception as exc:
+            st.error(f"FHIR export unavailable: {exc}")
+
+
+# ---------------------------------------------------------------------------
+# Page 1: New Triage Assessment (+ One-Click Realistic Demo Case)
+# ---------------------------------------------------------------------------
+def render_triage_assessment():
+    db, db_err = get_db_safe()
+    if db_err:
+        st.error(f"Database connection error: {db_err}")
+        return
+
+    st.header("Step 1: Create & Run Multimodal Triage Case")
+
+    # One-Click Realistic Demo Runner (matches Next.js Dashboard Quick Demo)
+    demo_col1, demo_col2 = st.columns([2.2, 1])
+    with demo_col1:
+        st.caption(
+            "Upload your own wound image, questionnaire, and 50 Hz IMU sensor log below — "
+            "or run a randomized realistic clinical demo case end-to-end in one click."
+        )
+    with demo_col2:
+        if st.button("🚀 Run One-Click Realistic Demo Case", type="secondary", width="stretch"):
+            with st.spinner("Generating realistic clinical photo, symptoms, sensor telemetry & running hybrid pipeline..."):
+                try:
+                    from backend.main import create_and_analyze_demo_case
+                    demo_case = create_and_analyze_demo_case()
+                    st.session_state["active_case_id"] = demo_case["case_id"]
+                    st.success(f"Demo case `{demo_case['case_id']}` analyzed and saved!")
+                except Exception as exc:
+                    st.error(f"Demo execution failed: {exc}")
+
+    col1, col2 = st.columns([1, 1])
+    with col1:
+        st.subheader("📷 Injury Photograph (Optional)")
+        uploaded_file = st.file_uploader("Upload Injury Photograph (JPEG/PNG)", type=["jpg", "jpeg", "png"])
+        if uploaded_file is not None:
+            image = Image.open(uploaded_file)
+            st.image(image, caption="Uploaded Injury Photograph", width="stretch")
+        else:
+            st.info("No photo uploaded yet. You can upload an image or run without vision (Option A zero-masking).")
+
+        st.subheader("📱 50 Hz Motion Sensor Telemetry (Optional)")
+        sensor_mode = st.radio(
+            "Motion Telemetry Source",
+            [
+                "Skip Sensor (Option A Zero-Masking)",
+                "Upload Raw 50 Hz IMU CSV / JSON",
+                "Simulated / Interactive Sliders",
+            ],
+            index=2,
+        )
+
+        sensor_summary = None
+        sensor_available = False
+        sensor_source_type = "not_provided"
+
+        if sensor_mode == "Upload Raw 50 Hz IMU CSV / JSON":
+            sensor_file = st.file_uploader("Upload IMU Log (CSV / JSON)", type=["csv", "json"])
+            if sensor_file is not None:
+                parsed_sum, chart_df, warn_msg = parse_uploaded_sensor_csv(sensor_file)
+                if parsed_sum:
+                    sensor_summary = parsed_sum
+                    sensor_summary["source_type"] = "uploaded"
+                    sensor_available = True
+                    sensor_source_type = "uploaded_file"
+                    st.success(f"✅ Parsed `{sensor_file.name}` ({parsed_sum.get('sample_count', 0)} samples)")
+                    if warn_msg:
+                        st.caption(warn_msg)
+                    if chart_df is not None:
+                        st.line_chart(chart_df, height=160)
+                else:
+                    st.error(f"Sensor validation failed: {warn_msg}")
+        elif sensor_mode == "Simulated / Interactive Sliders":
+            impact_g = st.slider("Impact Peak G-Force Acceleration (g)", 1.0, 15.0, 4.2, 0.1)
+            stabilization_time = st.slider("Posture Stabilization Time (seconds)", 0.1, 5.0, 1.2, 0.1)
+            delta_v = st.slider("Pre-Impact Delta-V (m/s)", 0.5, 15.0, round(impact_g * 0.85, 1), 0.1)
+            lux_drop = st.checkbox("Optical Lux Drop Detected", value=False)
+            sensor_available = True
+            sensor_source_type = "simulated"
+            sensor_summary = {
+                "source_type": "demo",
+                "peak_g_force": float(impact_g),
+                "post_impact_stabilization_seconds": float(stabilization_time),
+                "pre_impact_delta_v": float(delta_v),
+                "optical_lux_drop": bool(lux_drop),
+                "predicted_motion_class": "fall" if impact_g >= 4.0 else "normal_activity",
+                "motion_confidence": None,
+            }
+
+        st.subheader("📡 Incident GPS Coordinates")
+        geo_payload = render_gps_selector(key_prefix="create_case")
+
+    with col2:
+        st.subheader("📋 Symptom Questionnaire & Voice Transcript")
+        # Show dynamic template routing preview when an image is uploaded
+        routed_template_id = "standard"
+        if uploaded_file is not None:
+            st.caption("Dynamic questionnaire template routing activates automatically after vision inference.")
+
+        with st.form("clinical_questionnaire_form"):
+            location = st.selectbox(
+                "1. Body Injury Site",
+                ["Lower Leg / Shin / Ankle", "Upper Arm / Forearm / Wrist", "Hand / Fingers", "Foot / Toes", "Torso / Chest / Back", "Head / Neck / Face"],
+            )
+            mechanism = st.selectbox(
+                "2. Mechanism of Injury",
+                ["Sharp Object / Cut / Glass / Metal", "Blunt Force / Fall / Impact / Collision", "Joint Twist / Sprain / Hyper-extension", "Thermal / Friction / Chemical Burn"],
+            )
+            pain_level = st.slider("3. Current Pain Level (0–10)", 0, 10, 5)
+            bleeding = st.radio(
+                "4. Active Bleeding Status",
+                ["No bleeding / Dry wound", "Controlled surface bleeding", "Active moderate bleeding", "Severe pulsatile bleeding"],
+            )
+            depth_estimate = st.selectbox(
+                "5. Estimated Wound Depth",
+                ["Surface level / Abrasion", "Moderate depth", "Deep tissue cut / Visible subcutaneous layer", "Not applicable / Intact skin"],
+            )
+            weight_bearing = st.selectbox(
+                "6. Can you bear weight on the affected area?",
+                ["Yes, fully able with minimal discomfort", "Partially able, but causes sharp pain", "No, completely unable to bear weight", "Not applicable (upper body / head)"],
+            )
+            movement_limitation = st.selectbox(
+                "7. Range of Motion Limitation",
+                ["Normal movement", "Mild pain on full extension", "Moderate restriction", "Severe inability to move joint"],
+            )
+            crack_pop = st.checkbox("8. Heard or felt a crack / pop sound?")
+            debris = st.checkbox("9. Visible foreign debris inside the wound?")
+            numbness = st.checkbox("10. Distal numbness or tingling?")
+            tetanus = st.selectbox("11. Tetanus Vaccination Status", ["Up to date (within 5 years)", "Expired / Out of date (>5 years)", "Unsure"])
+            voice_transcript = st.text_area(
+                "12. Voice / Symptom Note Transcript (Optional)",
+                placeholder="Describe what happened in your own words...",
+            )
+            submitted = st.form_submit_button("🚀 Run Full Multimodal AI-QTriage Pipeline", type="primary")
+
+    if submitted:
+        with st.spinner("Running image quality gates, YOLO11, ResNet34-U-Net, EfficientNetV2, 23-feature fusion, XGBoost+SHAP, 4-Qubit VQC & Gemini First-Aid..."):
+            try:
+                from backend.main import UPLOAD_DIR, analyze_case
+                from ml.vision.preprocess import verify_image_quality
+
+                case_id = str(uuid.uuid4())
+                img_path = None
+                img_quality = None
+
+                if uploaded_file is not None:
+                    ext = os.path.splitext(uploaded_file.name)[1].lower() or ".jpg"
+                    if ext not in (".jpg", ".jpeg", ".png"):
+                        ext = ".jpg"
+                    img_path = os.path.join(UPLOAD_DIR, f"{case_id}{ext}")
+                    uploaded_file.seek(0)
+                    with open(img_path, "wb") as f:
+                        f.write(uploaded_file.read())
+                    img_quality = verify_image_quality(img_path)
+
+                canonical_answers = map_questionnaire_to_canonical(
+                    location, mechanism, pain_level, bleeding, depth_estimate,
+                    weight_bearing, movement_limitation, crack_pop, debris, numbness, tetanus
+                )
+
+                case_doc = {
+                    "case_id": case_id,
+                    "created_at": datetime.utcnow(),
+                    "status": "sensor_submitted" if sensor_available else ("image_uploaded" if img_path else "created"),
+                    "is_demo": False,
+                    "image_reference": img_path,
+                    "image_quality_metrics": img_quality,
+                    "visible_injury": None,
+                    "questionnaire": {
+                        "answers": canonical_answers,
+                        "voice_used": bool(voice_transcript.strip()),
+                        "voice_transcript": voice_transcript.strip() or None,
+                        "template_id": routed_template_id,
+                        "answer_source": "voice" if voice_transcript.strip() else "typed",
+                    },
+                    "sensor_summary": sensor_summary,
+                    "sensor_available": sensor_available,
+                    "sensor_source_type": sensor_source_type,
+                    "sos_user_location": geo_payload,
+                    "sos_status": "NONE",
+                    "xgboost_prediction": None,
+                    "quantum_prediction": None,
+                    "safety_information": [],
+                }
+                db.cases.insert_one(case_doc)
+                analyze_case(case_id)
+
+                # Auto-arm SOS countdown if kinetic threshold exceeded (>=4.0g and >=1.5s)
+                if sensor_available and sensor_summary:
+                    g_val = sensor_summary.get("peak_g_force")
+                    t_val = sensor_summary.get("post_impact_stabilization_seconds")
+                    if g_val is not None and t_val is not None and float(g_val) >= 4.0 and float(t_val) >= 1.5:
+                        from backend.services.sos_service import SOSCountdownService
+                        SOSCountdownService().check_and_trigger(case_id, float(g_val), float(t_val))
+
+                st.session_state["active_case_id"] = case_id
+                st.success(f"✅ Case `{case_id}` analyzed and saved to MongoDB!")
+            except Exception as exc:
+                st.error(f"Pipeline execution error: {exc}")
+
+    active_id = st.session_state.get("active_case_id")
+    if active_id:
+        case_doc = db.cases.find_one({"case_id": active_id})
+        if case_doc:
+            render_case_details(active_id, case_doc, key_prefix="triage")
+
+
+# ---------------------------------------------------------------------------
+# Page 2: Case History & Audit (MongoDB Cases Browser)
+# ---------------------------------------------------------------------------
+def render_case_history():
+    st.header("🗂️ Saved Cases & Audit Browser")
+    db, db_err = get_db_safe()
+    if db_err:
+        st.error(f"Database unavailable: {db_err}")
+        return
+
+    cases = list(db.cases.find({}, {"_id": 0}).sort("created_at", -1).limit(50))
+    if not cases:
+        st.info("No cases saved in MongoDB yet. Create or run a Demo Case in 'New Triage Assessment'.")
+        return
+
+    rows = []
+    for c in cases:
+        vis = c.get("visible_injury") or {}
+        xgb = c.get("xgboost_prediction") or {}
+        rows.append(
+            {
+                "Case ID": c.get("case_id"),
+                "Created": str(c.get("created_at", ""))[:19],
+                "Demo": "Yes" if c.get("is_demo") else "No",
+                "YOLO Finding": vis.get("yolo_finding") or vis.get("finding") or "None",
+                "XGBoost Class": xgb.get("class") or "Pending",
+                "Rule Category": c.get("rule_derived_category") or "Pending",
+                "SOS Status": c.get("sos_status", "NONE"),
+            }
+        )
+    st.dataframe(pd.DataFrame(rows), width="stretch")
+
+    case_ids = [c["case_id"] for c in cases]
+    default_idx = case_ids.index(st.session_state["active_case_id"]) if st.session_state.get("active_case_id") in case_ids else 0
+    selected_id = st.selectbox("Select Case to Inspect / Export:", case_ids, index=default_idx)
+    if selected_id:
+        st.session_state["active_case_id"] = selected_id
+        selected_doc = db.cases.find_one({"case_id": selected_id})
+        if selected_doc:
+            render_case_details(selected_id, selected_doc, key_prefix="history")
+
+
+# ---------------------------------------------------------------------------
+# Page 3: Real SHAP Explainability Simulator
+# ---------------------------------------------------------------------------
+def render_shap_explainability_page():
+    st.header("📊 Real-Time TreeSHAP Feature Attribution Simulator")
+    st.markdown(
+        "Simulates the **23-feature Multimodal Vector** through the canonical **XGBoost Classifier** "
+        "(`ml/models/xgboost_best.json`) and computes exact **TreeSHAP** attributions."
+    )
+
+    col1, col2 = st.columns(2)
+    with col1:
+        pain_level = st.slider("Pain Level (0–10)", 0, 10, 7, key="shap_pain")
+        impact_g = st.slider("Peak G-Force Acceleration (g)", 0.0, 15.0, 5.5, 0.1, key="shap_g")
+        bleeding = st.selectbox(
+            "Bleeding Status",
+            ["No bleeding", "Mild bleeding", "Active moderate bleeding", "Severe pulsatile bleeding"],
+            index=2,
+            key="shap_bleed",
+        )
+    with col2:
+        weight_bearing = st.selectbox(
+            "Weight Bearing Capability",
+            ["Yes, fully able", "Partially able", "No, completely unable to bear weight"],
+            index=1,
+            key="shap_weight",
+        )
+        crack_pop = st.checkbox("Crack / Pop Sensation", value=True, key="shap_crack")
+        vision_finding = st.selectbox("Simulated Vision Finding", ["Cut", "Bruise", "Wound", "None"], index=0)
+
+    try:
+        from ml.classifiers.xgboost_classifier import XGBoostClassifier
+        from ml.fusion.feature_fusion import MultimodalFeatureFusion
+        from ml.models.canonical_paths import XGB_CANONICAL
+
+        bleed_val = "heavy" if "Severe" in bleeding else ("yes" if "Active" in bleeding else ("mild" if "Mild" in bleeding else "no"))
+        wb_val = "no" if "No" in weight_bearing else ("partial" if "Partial" in weight_bearing else "yes")
+        vis_block = (
+            {"classification": {vision_finding: 0.90}, "segmentation": {"affected_ratio": 0.06, "segmentation_reliable": True}}
+            if vision_finding != "None"
+            else {}
+        )
+        _, vec, _ = MultimodalFeatureFusion().fuse_features(
+            {
+                "vision_analysis": vis_block,
+                "questionnaire": {
+                    "answers": {
+                        "pain_level": pain_level,
+                        "bleeding": bleed_val,
+                        "cause": "direct_impact",
+                        "weight_bearing": wb_val,
+                        "crack_pop": "yes" if crack_pop else "no",
+                        "movement": "limited" if pain_level >= 5 else "none",
+                    }
+                },
+                "sensor_summary": {
+                    "peak_g_force": impact_g,
+                    "pre_impact_delta_v": impact_g * 0.85,
+                    "post_impact_stabilization_seconds": 1.8 if impact_g >= 4.0 else 0.5,
+                    "optical_lux_drop": False,
+                },
+            }
+        )
+        xgb_cls = XGBoostClassifier(XGB_CANONICAL)
+        pred_idx, probs = xgb_cls.predict(vec)
+        shap_list = xgb_cls.explain_prediction(vec, pred_idx)
+        classes = ["LOW", "MODERATE", "HIGH"]
+        colors = ["green", "orange", "red"]
+        st.markdown(f"### Predicted Severity: **:{colors[pred_idx]}[{classes[pred_idx]}]** (`{probs[pred_idx]*100:.1f}%` probability)")
+        render_shap_display(shap_list, target_class=classes[pred_idx])
+    except Exception as exc:
+        st.error(f"Failed to run live XGBoost/SHAP simulation: {exc}")
+
+
+# ---------------------------------------------------------------------------
+# Page 4: Model Benchmarks & Registry (Reads Live Canonical JSON Artifacts)
+# ---------------------------------------------------------------------------
+def render_model_benchmarks():
+    from backend.main import get_ablation_benchmarks, get_model_comparisons, get_model_registry
+
+    st.header("🔬 Live Model Registry, Held-Out Benchmarks & Ablation")
+    st.caption("All tables and curves below are loaded directly from canonical artifacts (`ml/models/model_registry.json` and `data/results/`).")
+
+    registry = get_model_registry()
+    comparison = get_model_comparisons()
+    ablation = get_ablation_benchmarks()
+
+    tab1, tab2, tab3, tab4 = st.tabs([
+        "📊 Model Registry (6 Checkpoints)",
+        "🎯 Confusion Matrices (XGBoost vs VQC)",
+        "📈 Ablation & Feature Importance",
+        "⚛️ 4-Qubit VQC Loss Curve",
+    ])
+
+    with tab1:
+        reg_rows = []
+        for name, entry in registry.items():
+            if not isinstance(entry, dict):
+                continue
+            reg_rows.append(
+                {
+                    "Model": name,
+                    "Version": entry.get("version"),
+                    "Status": entry.get("status"),
+                    "Dataset": entry.get("training_dataset") or entry.get("dataset_type"),
+                    "Splits": entry.get("display_sample_count"),
+                    "Held-Out Metric": entry.get("display_held_out_metric"),
+                    "SHA-256 (prefix)": str(entry.get("artifact_sha256") or "")[:14] + "...",
+                }
+            )
+        st.dataframe(pd.DataFrame(reg_rows), width="stretch")
+
+        xgb_c = comparison.get("classical_xgb") or {}
+        vqc_c = comparison.get("quantum_vqc") or {}
+        if xgb_c and vqc_c:
+            st.subheader(f"Held-Out Comparison (N={comparison.get('sample_count', 30)} Synthetic Vectors)")
+            comp_df = pd.DataFrame(
+                {
+                    "Metric": ["Accuracy", "Precision", "Recall", "Macro-F1", "MCC", "Brier Score", "ECE"],
+                    "XGBoost (Classical)": [
+                        xgb_c.get("accuracy") or 0,
+                        xgb_c.get("precision") or 0,
+                        xgb_c.get("recall") or 0,
+                        xgb_c.get("macro_f1") or 0,
+                        xgb_c.get("mcc") or 0,
+                        xgb_c.get("brier_score") or 0,
+                        xgb_c.get("ece") or 0,
+                    ],
+                    "4-Qubit VQC (Experimental)": [
+                        vqc_c.get("accuracy") or 0,
+                        vqc_c.get("precision") or 0,
+                        vqc_c.get("recall") or 0,
+                        vqc_c.get("macro_f1") or 0,
+                        vqc_c.get("mcc") or 0,
+                        vqc_c.get("brier_score") or 0,
+                        vqc_c.get("ece") or 0,
+                    ],
+                }
+            )
+            st.bar_chart(comp_df, x="Metric")
+
+    with tab2:
+        xgb_cm = (comparison.get("classical_xgb") or {}).get("confusion_matrix")
+        vqc_cm = (comparison.get("quantum_vqc") or {}).get("confusion_matrix")
+        c1, c2 = st.columns(2)
+        with c1:
+            st.markdown("#### 🌳 Classical XGBoost Confusion Matrix")
+            if xgb_cm:
+                st.dataframe(
+                    pd.DataFrame(xgb_cm, index=["True LOW", "True MODERATE", "True HIGH"], columns=["Pred LOW", "Pred MODERATE", "Pred HIGH"]),
+                    width="stretch",
+                )
+                st.caption(f"Correct: {(comparison.get('classical_xgb') or {}).get('xgb_correct')} | Accuracy: {((comparison.get('classical_xgb') or {}).get('accuracy') or 0)*100:.2f}%")
+        with c2:
+            st.markdown("#### ⚛️ 4-Qubit PennyLane VQC Confusion Matrix")
+            if vqc_cm:
+                st.dataframe(
+                    pd.DataFrame(vqc_cm, index=["True LOW", "True MODERATE", "True HIGH"], columns=["Pred LOW", "Pred MODERATE", "Pred HIGH"]),
+                    width="stretch",
+                )
+                st.caption(f"Correct: {(comparison.get('quantum_vqc') or {}).get('vqc_correct')} | Accuracy: {((comparison.get('quantum_vqc') or {}).get('accuracy') or 0)*100:.2f}%")
+
+    with tab3:
+        st.subheader("Modality Ablation Study")
+        studies = ablation.get("ablation_study") or []
+        if studies:
+            st.dataframe(pd.DataFrame(studies), width="stretch")
+        xgb_meta = (registry.get("XGBoost Multimodal") or {}).get("metrics") or {}
+        if xgb_meta.get("feature_importance"):
+            from ml.fusion.feature_fusion import FEATURE_NAMES
+            imps = xgb_meta["feature_importance"]
+            f_df = pd.DataFrame(
+                {"Feature": FEATURE_NAMES[: len(imps)], "Importance": imps}
+            ).set_index("Feature")
+            st.subheader("XGBoost Feature Importance (Canonical Artifact)")
+            st.bar_chart(f_df)
+
+    with tab4:
+        vqc_metrics = (registry.get("Experimental 4-Qubit VQC") or {}).get("metrics") or {}
+        loss_hist = vqc_metrics.get("loss_history") or []
+        if loss_hist:
+            st.subheader(f"4-Qubit VQC Training Loss Curve ({len(loss_hist)} Epochs, PennyLane Adam)")
+            loss_df = pd.DataFrame({"Epoch": list(range(1, len(loss_hist) + 1)), "Cross-Entropy Loss": loss_hist}).set_index("Epoch")
+            st.line_chart(loss_df)
+            st.caption(
+                f"Start Loss: `{vqc_metrics.get('loss_start'):.4f}` -> End Loss: `{vqc_metrics.get('loss_end'):.4f}` | "
+                f"Inference Latency: `{vqc_metrics.get('vqc_inference_latency_ms_per_sample')} ms/sample`"
+            )
+        else:
+            st.info("VQC loss history unavailable in registry.")
+
+
+# ---------------------------------------------------------------------------
+# Page 5: Standalone Emergency SOS & Real Twilio Dispatch
+# ---------------------------------------------------------------------------
+def render_sos_simulator():
+    st.header("🚨 Emergency SOS & Twilio SMS Console")
+    db, db_err = get_db_safe()
+    if db_err:
+        st.error(f"Database unavailable: {db_err}")
+        return
+
+    with st.expander("Optional: Override Twilio Credentials (Defaults Loaded from backend/.env)"):
+        c1, c2 = st.columns(2)
+        with c1:
+            sid_in = st.text_input("TWILIO_ACCOUNT_SID", value=os.environ.get("TWILIO_ACCOUNT_SID", ""), type="password")
+            from_in = st.text_input("TWILIO_FROM_NUMBER", value=os.environ.get("TWILIO_FROM_NUMBER", ""))
+        with c2:
+            tok_in = st.text_input("TWILIO_AUTH_TOKEN", value=os.environ.get("TWILIO_AUTH_TOKEN", ""), type="password")
+            to_in = st.text_input("TWILIO_TO_NUMBER", value=os.environ.get("TWILIO_TO_NUMBER", ""))
+        if st.button("Apply Credential Override"):
+            os.environ["TWILIO_ENABLED"] = "true"
+            os.environ["TWILIO_ACCOUNT_SID"] = sid_in
+            os.environ["TWILIO_AUTH_TOKEN"] = tok_in
+            os.environ["TWILIO_FROM_NUMBER"] = from_in
+            os.environ["TWILIO_TO_NUMBER"] = to_in
+            os.environ["EMERGENCY_CONTACT_PHONE"] = to_in
+            from backend.services.twilio_service import twilio_service
+            twilio_service.reload_config()
+            st.success("Applied credentials in memory for this session.")
+
+    cases = list(db.cases.find({}, {"_id": 0}).sort("created_at", -1).limit(20))
+    if not cases:
+        if st.button("Create Temporary SOS Test Case"):
+            cid = str(uuid.uuid4())
+            db.cases.insert_one({"case_id": cid, "created_at": datetime.utcnow(), "status": "created", "sos_status": "NONE", "visible_injury": {"finding": "Cut"}})
+            st.session_state["active_case_id"] = cid
+            st.rerun()
+        return
+
+    case_ids = [c["case_id"] for c in cases]
+    default_idx = case_ids.index(st.session_state["active_case_id"]) if st.session_state.get("active_case_id") in case_ids else 0
+    selected_id = st.selectbox("Target Case for SOS Dispatch:", case_ids, index=default_idx, key="sos_page_case")
+    case_doc = db.cases.find_one({"case_id": selected_id})
+    if case_doc:
+        render_sos_panel(selected_id, case_doc, key_prefix="sos_console")
+
+
+# ---------------------------------------------------------------------------
+# Page 6: Reports & HL7 FHIR R4 Export
+# ---------------------------------------------------------------------------
+def render_pdf_download():
+    st.header("📄 Diagnostic Reports & HL7 FHIR R4 Export")
+    db, db_err = get_db_safe()
+    if db_err:
+        st.error(f"Database unavailable: {db_err}")
+        return
+
+    cases = list(db.cases.find({}, {"_id": 0}).sort("created_at", -1).limit(30))
+    if not cases:
+        st.info("No cases found in MongoDB yet. Run a triage or demo case first.")
+        return
+
+    case_ids = [c["case_id"] for c in cases]
+    default_idx = case_ids.index(st.session_state["active_case_id"]) if st.session_state.get("active_case_id") in case_ids else 0
+    selected_id = st.selectbox("Select Case to Export:", case_ids, index=default_idx, key="export_page_case")
+
+    if selected_id:
+        render_case_export_buttons(selected_id, key_prefix="exports_page")
+
+
+# ---------------------------------------------------------------------------
+# Main App Shell & Footer
+# ---------------------------------------------------------------------------
 def main():
     st.markdown('<div class="main-header">AI-QTriage Research Prototype</div>', unsafe_allow_html=True)
-    st.markdown('<div class="sub-header">Hybrid AI–Quantum Multimodal Framework for Emergency Injury Assessment</div>', unsafe_allow_html=True)
-
-    st.markdown("""
+    st.markdown(
+        '<div class="sub-header">Hybrid AI–Quantum Multimodal Framework for Explainable Injury Assessment and Emergency Support</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        """
     <div class="disclaimer-box">
-        <strong>⚠️ IMPORTANT RESEARCH DISCLAIMER:</strong> AI-QTriage is an experimental research prototype. 
-        It is NOT a medical device and does NOT provide clinical diagnoses or therapy recommendations. 
+        <strong>⚠️ IMPORTANT RESEARCH DISCLAIMER:</strong> AI-QTriage is an experimental research prototype.
+        It is NOT a medical device and does NOT provide clinical diagnoses or therapy recommendations.
         In case of a real medical emergency, call 911 / 112 immediately.
     </div>
-    """, unsafe_allow_html=True)
+    """,
+        unsafe_allow_html=True,
+    )
 
-    # Sidebar Navigation
     st.sidebar.title("AI-QTriage Navigation")
     menu = st.sidebar.radio(
         "Select Section:",
         [
             "🩺 New Triage Assessment",
-            "📊 SHAP Model Explainability",
+            "🗂️ Case History & Audit",
+            "📊 SHAP Explainability Simulator",
             "🔬 Model Benchmarks & Registry",
-            "🚨 Emergency SOS & Real Twilio SMS",
-            "📄 Download PDF Report"
-        ]
+            "🚨 Emergency SOS & Twilio Dispatch",
+            "📄 Reports & HL7 FHIR Export",
+        ],
     )
 
     if menu == "🩺 New Triage Assessment":
         render_triage_assessment()
-    elif menu == "📊 SHAP Model Explainability":
+    elif menu == "🗂️ Case History & Audit":
+        render_case_history()
+    elif menu == "📊 SHAP Explainability Simulator":
         render_shap_explainability_page()
     elif menu == "🔬 Model Benchmarks & Registry":
         render_model_benchmarks()
-    elif menu == "🚨 Emergency SOS & Real Twilio SMS":
+    elif menu == "🚨 Emergency SOS & Twilio Dispatch":
         render_sos_simulator()
-    elif menu == "📄 Download PDF Report":
+    elif menu == "📄 Reports & HL7 FHIR Export":
         render_pdf_download()
 
-
-def compute_shap_scores_dict(pain_level, impact_g, bleeding, weight_bearing, crack_pop, numbness, yolo_finding="Cut"):
-    """
-    Computes real SHAP feature impact scores using trained XGBoost classifier when available,
-    or deterministic fallback SHAP feature values based on feature weights.
-    """
-    try:
-        from ml.classifiers.xgboost_classifier import XGBoostClassifier
-        from ml.fusion.feature_fusion import MultimodalFeatureFusion
-        
-        case_data = {
-            "vision_analysis": {
-                "classification": {yolo_finding.capitalize(): 0.85},
-                "segmentation": {"affected_ratio": 0.05}
-            },
-            "questionnaire": {
-                "answers": {
-                    "pain_level": pain_level,
-                    "bleeding": bleeding,
-                    "cause": "impact",
-                    "weight_bearing": weight_bearing,
-                    "crack_pop": crack_pop,
-                    "numbness": numbness
-                }
-            },
-            "sensor_summary": {
-                "impact_g_force": impact_g,
-                "stabilization_time": 1.2
-            }
-        }
-        
-        fusion = MultimodalFeatureFusion()
-        _, fused_vec, f_names = fusion.fuse_features(case_data)
-        
-        xgb_cls = XGBoostClassifier()
-        if xgb_cls.load_model():
-            pred_idx, _ = xgb_cls.predict(fused_vec)
-            shap_list = xgb_cls.explain_prediction(fused_vec, pred_idx)
-            return shap_list, pred_idx
-    except Exception:
-        pass
-
-    # Deterministic fallback SHAP feature values if model loading is bypassed
-    shap_vals = [
-        {"feature": "pain_level", "shap_value": (pain_level - 5.0) * 0.08, "description": "Subjective pain score contribution (0-10 scale)"},
-        {"feature": "peak_g_force", "shap_value": (impact_g - 4.0) * 0.07, "description": "Motion sensor peak g-force acceleration impact"},
-        {"feature": "visible_bleeding", "shap_value": 0.35 if ("Active" in bleeding or "Severe" in bleeding) else (-0.15 if "No bleeding" in bleeding else 0.10), "description": "Bleeding severity observation score"},
-        {"feature": "weight_bearing", "shap_value": 0.28 if "No" in weight_bearing else (-0.20 if "Yes" in weight_bearing else 0.12), "description": "Limb weight-bearing capability"},
-        {"feature": "crack_pop", "shap_value": 0.25 if crack_pop else -0.10, "description": "Acoustic / sensory crack or pop sound at injury event"},
-        {"feature": "numbness_sensation", "shap_value": 0.22 if numbness else -0.08, "description": "Distal numbness or tingling sensation"},
-        {"feature": "prob_cut", "shap_value": 0.18 if yolo_finding.lower() in ("cut", "laceration") else 0.02, "description": "YOLO11 visual skin damage probability"},
-        {"feature": "affected_ratio", "shap_value": 0.12, "description": "UNet segmentation wound area ratio"}
-    ]
-    shap_vals = sorted(shap_vals, key=lambda x: abs(x["shap_value"]), reverse=True)
-    pred_idx = 2 if (pain_level >= 8 or impact_g > 8.0 or "Severe" in bleeding) else (1 if (pain_level >= 5 or impact_g > 3.5) else 0)
-    return shap_vals, pred_idx
-
-
-def render_shap_display(shap_list):
-    st.subheader("Local SHAP Feature Contribution Scores")
-    
-    # Separate Positive Risk Drivers and Negative Mitigating Factors
-    positive_drivers = [s for s in shap_list if s["shap_value"] > 0]
-    negative_drivers = [s for s in shap_list if s["shap_value"] < 0]
-
-    col_pos, col_neg = st.columns(2)
-    with col_pos:
-        st.markdown("#### 🔴 Top Risk Drivers (Pushed Risk HIGHER)")
-        for item in positive_drivers[:5]:
-            st.markdown(f"- **`{item['feature']}`**: `+{item['shap_value']:.3f}`  \n  *{item['description']}*")
-            
-    with col_neg:
-        st.markdown("#### 🟢 Top Mitigating Factors (Pushed Risk LOWER)")
-        if negative_drivers:
-            for item in negative_drivers[:5]:
-                st.markdown(f"- **`{item['feature']}`**: `{item['shap_value']:.3f}`  \n  *{item['description']}*")
-        else:
-            st.info("No active negative mitigating features for this high-risk input combination.")
-
-    st.markdown("#### Feature Importance Attribution Bar Chart")
-    df_shap = pd.DataFrame([
-        {"Feature": item["feature"], "SHAP Value (Contribution)": round(item["shap_value"], 3)}
-        for item in shap_list
-    ]).set_index("Feature")
-    
-    st.bar_chart(df_shap)
-
-
-def render_shap_explainability_page():
-    st.header("📊 SHAP Model Explainability & Feature Importance")
-    st.markdown("""
-    **SHapley Additive exPlanations (SHAP)** provides game-theoretic feature attribution for our **Multimodal XGBoost Classifier**.
-    It explains exactly why the AI assigned a specific risk category (LOW, MODERATE, or HIGH) to a patient case.
-    """)
-
-    st.subheader("Interactive Clinical Feature Simulator")
-    col1, col2 = st.columns(2)
-    with col1:
-        pain_level = st.slider("Pain Level (0 - 10)", 0, 10, 7, key="shap_pain")
-        impact_g = st.slider("Peak G-Force Acceleration (g)", 1.0, 15.0, 5.5, 0.1, key="shap_g")
-        bleeding = st.selectbox("Bleeding Status", ["No bleeding / Dry wound", "Controlled surface bleeding", "Active moderate bleeding", "Severe pulsatile bleeding"], index=2, key="shap_bleed")
-    with col2:
-        weight_bearing = st.selectbox("Weight Bearing Capability", ["Yes, fully able with minimal discomfort", "Partially able, but causes sharp pain", "No, completely unable to bear weight"], index=1, key="shap_weight")
-        crack_pop = st.checkbox("Crack / Pop Sensation", value=True, key="shap_crack")
-        numbness = st.checkbox("Distal Numbness / Tingling", value=False, key="shap_numb")
-
-    shap_list, pred_idx = compute_shap_scores_dict(pain_level, impact_g, bleeding, weight_bearing, crack_pop, numbness)
-    classes = ["LOW", "MODERATE", "HIGH"]
-    colors = ["green", "orange", "red"]
-    
-    st.markdown(f"### Predicted Severity: **:{colors[pred_idx]}[{classes[pred_idx]}]**")
-
-
-def parse_uploaded_sensor_csv(uploaded_file):
-    """
-    Parses smartphone/wearable accelerometer CSV logs (Sensor Logger, Physics Toolbox, etc.)
-    OR pre-computed kinetic summary CSV files (peak_g_force, stabilization_time_seconds).
-    Calculates time series, peak impact G-force acceleration, posture stabilization time,
-    and returns (chart_df, peak_g, stabilization_time, sample_count).
-    """
-    try:
-        uploaded_file.seek(0)
-        df = pd.read_csv(uploaded_file)
-        cols_lower = {str(c).strip().lower(): c for c in df.columns}
-
-        # --- 1. Check for Pre-computed Summary CSV Columns (peak_g_force, stabilization_time_seconds, etc.) ---
-        g_summary_col = next((cols_lower[c] for c in cols_lower if 'peak_g' in c or 'g_force' in c or c == 'g'), None)
-        stab_summary_col = next((cols_lower[c] for c in cols_lower if 'stabilization' in c or 'stab' in c), None)
-
-        if g_summary_col and stab_summary_col:
-            # Extract first/peak row values
-            peak_g_val = pd.to_numeric(df[g_summary_col], errors='coerce').dropna()
-            stab_val = pd.to_numeric(df[stab_summary_col], errors='coerce').dropna()
-
-            if not peak_g_val.empty and not stab_val.empty:
-                peak_g = float(peak_g_val.iloc[0])
-                stab_time = float(stab_val.iloc[0])
-                
-                # Synthesize visual G-force impact waveform curve for chart rendering
-                t_rel = np.linspace(0, max(3.0, stab_time + 1.5), 100)
-                # Gaussian impact peak at t=1.0s + stabilization decay
-                g_curve = 1.0 + (peak_g - 1.0) * np.exp(-((t_rel - 1.0) ** 2) / 0.08)
-                chart_df = pd.DataFrame({"Time (s)": t_rel, "G-Force (g)": g_curve}).set_index("Time (s)")
-
-                peak_g = max(1.0, min(25.0, round(peak_g, 2)))
-                stab_time = max(0.1, min(5.0, round(stab_time, 2)))
-                return chart_df, peak_g, stab_time, len(df)
-
-        # --- 2. Check for Raw 3-Axis IMU Accelerometer CSV Columns (acc_x, acc_y, acc_z, time) ---
-        ax_col = next((cols_lower[c] for c in cols_lower if ('acc' in c and 'x' in c) or c in ('ax', 'x')), None)
-        ay_col = next((cols_lower[c] for c in cols_lower if ('acc' in c and 'y' in c) or c in ('ay', 'y')), None)
-        az_col = next((cols_lower[c] for c in cols_lower if ('acc' in c and 'z' in c) or c in ('az', 'z')), None)
-        time_col = next((cols_lower[c] for c in cols_lower if 'time' in c or 'ts' in c or 'sec' in c), None)
-
-        if ax_col and ay_col and az_col:
-            ax = pd.to_numeric(df[ax_col], errors='coerce').fillna(0.0).values
-            ay = pd.to_numeric(df[ay_col], errors='coerce').fillna(0.0).values
-            az = pd.to_numeric(df[az_col], errors='coerce').fillna(0.0).values
-
-            mag_raw = np.sqrt(ax**2 + ay**2 + az**2)
-            if np.max(mag_raw) > 30.0:
-                mag_g = mag_raw / 9.80665
-            else:
-                mag_g = mag_raw
-
-            peak_g = float(np.max(mag_g))
-            peak_idx = int(np.argmax(mag_g))
-
-            if time_col:
-                t = pd.to_numeric(df[time_col], errors='coerce').fillna(0.0).values
-                t_rel = t - t[0]
-                if t_rel[-1] > 1000.0:
-                    t_rel = t_rel / 1000.0
-            else:
-                t_rel = np.linspace(0, len(mag_g) / 50.0, len(mag_g))
-
-            post_peak_g = mag_g[peak_idx:]
-            post_peak_t = t_rel[peak_idx:] - t_rel[peak_idx] if len(t_rel) > peak_idx else np.array([0.0])
-
-            stable_indices = np.where(np.abs(post_peak_g - 1.0) < 0.3)[0]
-            if len(stable_indices) > 0:
-                stab_time = float(post_peak_t[stable_indices[0]])
-            else:
-                stab_time = float(post_peak_t[-1]) if len(post_peak_t) > 0 else 1.2
-
-            stab_time = max(0.2, min(5.0, round(stab_time, 2)))
-            peak_g = max(1.0, min(25.0, round(peak_g, 2)))
-
-            chart_df = pd.DataFrame({"Time (s)": t_rel, "G-Force (g)": mag_g}).set_index("Time (s)")
-            return chart_df, peak_g, stab_time, len(df)
-    except Exception:
-        pass
-
-    return None, 4.2, 1.2, 0
-
-
-def render_triage_assessment():
-    st.header("Step 1: Upload Photograph, Clinical Survey & Motion Telemetry")
-    
-    col1, col2 = st.columns([1, 1])
-    
-    with col1:
-        st.subheader("📷 Injury Image Input")
-        uploaded_file = st.file_uploader("Upload Injury Photograph (JPEG/PNG)", type=["jpg", "jpeg", "png"])
-        if uploaded_file is not None:
-            image = Image.open(uploaded_file)
-            st.image(image, caption="Uploaded Injury Photograph", use_container_width=True)
-        else:
-            st.info("Upload a visible injury photograph to enable automated bounding box detection.")
-
-        st.subheader("📱 Wearable & Smartphone Motion Sensor Telemetry")
-        sensor_mode = st.radio("Motion Telemetry Mode", ["Simulated / Interactive Sliders", "Upload Raw Sensor CSV File"])
-        
-        if sensor_mode == "Simulated / Interactive Sliders":
-            impact_g = st.slider("Impact Peak G-Force Acceleration (g)", 1.0, 15.0, 4.2, 0.1)
-            stabilization_time = st.slider("Posture Stabilization Time (seconds)", 0.1, 5.0, 1.2, 0.1)
-            device_type = st.selectbox("Sensor Source", ["Smartphone Accelerometer (IMU)", "Smartwatch Motion Sensor", "Wearable Patch", "Simulated Fall Telemetry"])
-            sensor_file = None
-        else:
-            sensor_file = st.file_uploader("Upload Raw Accelerometer CSV (Sensor Logger / Physics Toolbox / IMU)", type=["csv"])
-            impact_g = 4.2
-            stabilization_time = 1.2
-            device_type = "CSV File Upload"
-            if sensor_file is not None:
-                chart_df, peak_g_val, stab_time_val, sample_cnt = parse_uploaded_sensor_csv(sensor_file)
-                if chart_df is not None:
-                    impact_g = peak_g_val
-                    stabilization_time = stab_time_val
-                    st.success(f"✅ Successfully processed {sensor_file.name} ({sample_cnt} motion samples).")
-                    m1, m2, m3 = st.columns(3)
-                    with m1:
-                        st.metric("Extracted Impact Peak", f"{impact_g:.2f} g")
-                    with m2:
-                        st.metric("Stabilization Time", f"{stabilization_time:.2f} s")
-                    with m3:
-                        st.metric("Log Sample Count", f"{sample_cnt} pts")
-                    st.markdown("**Real-Time Motion G-Force Waveform**")
-                    st.line_chart(chart_df, height=180)
-                else:
-                    st.warning("Could not automatically parse accelerometer columns (expected timestamp, acc_x, acc_y, acc_z). Using default baseline.")
-
-        st.session_state['sensor_g'] = impact_g
-        st.session_state['sensor_stab'] = stabilization_time
-        st.session_state['latest_sensor_data'] = {
-            "source_type": device_type.lower().replace(" ", "_"),
-            "impact_g_force": impact_g,
-            "post_impact_stabilization_seconds": stabilization_time,
-            "sensor_source_type": device_type
-        }
-
-        # --- Hardware GPS Geolocation Chip Reader ---
-        st.markdown("#### 📡 Hardware GPS Geolocation Reader")
-        gps_enable = st.checkbox("Enable Live Device Hardware GPS Chip (Satellite Coordinates)", value=True, key="enable_hardware_gps")
-        
-        if gps_enable:
-            # Render bi-directional HTML5 hardware GPS custom component
-            gps_val = hardware_gps_bridge(key="hw_gps_chip_reader", default=None)
-            if gps_val and isinstance(gps_val, dict):
-                h_lat = gps_val.get("lat")
-                h_lon = gps_val.get("lon")
-                h_ts = gps_val.get("timestamp")
-                if h_lat is not None and h_lon is not None and h_ts is not None:
-                    if h_ts != st.session_state.get('last_hw_gps_ts') or 'gps_lat' not in st.session_state:
-                        st.session_state['last_hw_gps_ts'] = h_ts
-                        st.session_state['gps_lat'] = h_lat
-                        st.session_state['gps_lon'] = h_lon
-                        st.session_state['incident_address'] = reverse_geocode_coords(h_lat, h_lon)
-                        st.rerun()
-
-            # Auto-detect real user live network location on initial fallback load
-            if 'gps_lat' not in st.session_state or 'gps_lon' not in st.session_state:
-                live_lat, live_lon, _ = fetch_live_network_location()
-                st.session_state['gps_lat'] = live_lat
-                st.session_state['gps_lon'] = live_lon
-                st.session_state['incident_address'] = reverse_geocode_coords(live_lat, live_lon)
-
-            def _fetch_live_location_callback():
-                live_lat, live_lon, _ = fetch_live_network_location()
-                st.session_state['gps_lat'] = live_lat
-                st.session_state['gps_lon'] = live_lon
-                st.session_state['incident_address'] = reverse_geocode_coords(live_lat, live_lon)
-
-            def _update_address_callback():
-                lat_v = st.session_state.get('gps_lat', 12.9716)
-                lon_v = st.session_state.get('gps_lon', 77.5946)
-                st.session_state['incident_address'] = reverse_geocode_coords(lat_v, lon_v)
-
-            col_lat, col_lon = st.columns(2)
-            with col_lat:
-                gps_lat = st.number_input("GPS Latitude (°N)", format="%.5f", key="gps_lat", on_change=_update_address_callback)
-            with col_lon:
-                gps_lon = st.number_input("GPS Longitude (°E)", format="%.5f", key="gps_lon", on_change=_update_address_callback)
-
-            col_addr_in, col_addr_btn = st.columns([3, 1])
-            with col_addr_in:
-                incident_address = st.text_input("Physical Incident Address / City (Auto-Detected)", key="incident_address")
-            with col_addr_btn:
-                st.write("")
-                st.write("")
-                st.button(
-                    "📡 Detect My Live Location",
-                    on_click=_fetch_live_location_callback,
-                    help="Fetch exact live physical city, state, and GPS coordinates from your active device/network connection"
-                )
-
-            maps_url = f"https://www.google.com/maps?q={gps_lat:.5f},{gps_lon:.5f}"
-            st.markdown(f"📍 **Active Emergency Pin**: [{incident_address} ({gps_lat:.4f}° N, {gps_lon:.4f}° E)]({maps_url})")
-
-            # Automatically map the incident location on interactive satellite map
-            map_df = pd.DataFrame({'lat': [gps_lat], 'lon': [gps_lon]})
-            st.map(map_df, zoom=12, height=160)
-
-            st.session_state['sos_user_location'] = {
-                "latitude": gps_lat,
-                "longitude": gps_lon,
-                "address": incident_address,
-                "location_label": f"{incident_address} ({gps_lat:.4f}° N, {gps_lon:.4f}° E)",
-                "maps_pin": maps_url,
-                "gps_active": True
-            }
-        else:
-            st.session_state['sos_user_location'] = {
-                "latitude": None,
-                "longitude": None,
-                "address": "GPS Disabled",
-                "location_label": "GPS Disabled by User",
-                "gps_active": False
-            }
-
-    with col2:
-        st.subheader("📋 Patient Symptom Questionnaire")
-        with st.form("clinical_questionnaire_form"):
-            location = st.selectbox(
-                "1. Body Injury Site (Anatomical Location)",
-                ["Lower Leg / Shin / Ankle", "Upper Arm / Forearm / Wrist", "Hand / Fingers", "Foot / Toes", "Torso / Chest / Back", "Head / Neck / Face"]
-            )
-            mechanism = st.selectbox(
-                "2. How did the injury occur? (Mechanism of Injury)",
-                ["Sharp Object / Cut / Glass / Metal", "Blunt Force / Fall / Impact / Collision", "Joint Twist / Sprain / Hyper-extension", "Thermal / Friction / Chemical Burn"]
-            )
-            pain_level = st.slider("3. Current Pain Level (0 = No Pain, 10 = Worst Pain)", 0, 10, 5)
-            bleeding = st.radio(
-                "4. Is active bleeding present?",
-                ["No bleeding / Dry wound", "Controlled surface bleeding", "Active moderate bleeding", "Severe pulsatile bleeding"]
-            )
-            depth_estimate = st.selectbox(
-                "5. Estimated Wound Depth",
-                ["Surface level / Abrasion", "Moderate depth", "Deep tissue cut / Visible subcutaneous layer", "Not applicable / Intact skin"]
-            )
-            weight_bearing = st.selectbox(
-                "6. Can you bear weight on the affected area/limb?",
-                ["Yes, fully able with minimal discomfort", "Partially able, but causes sharp pain", "No, completely unable to bear weight", "Not applicable (upper body / head)"]
-            )
-            movement_limitation = st.selectbox(
-                "7. Range of Motion / Joint Movement Limitation",
-                ["Normal movement", "Mild pain on full extension", "Moderate restriction", "Severe inability to move joint"]
-            )
-            crack_pop = st.checkbox("8. Did you hear or feel a crack or pop at the time of injury?")
-            debris = st.checkbox("9. Is foreign debris or dirt visible inside the wound?")
-            numbness = st.checkbox("10. Is there numbness, tingling, or loss of sensation distal to the injury?")
-            tetanus = st.selectbox("11. Tetanus Vaccination Status", ["Up to date (within 5 years)", "Expired / Out of date (>5 years)", "Unsure"])
-
-            submitted = st.form_submit_button("🚀 Run Multimodal AI-QTriage Assessment", type="primary")
-
-    if submitted:
-        with st.spinner("Processing Vision Analysis, Motion Sensor Telemetry, XGBoost Fusion Engine, and 4-Qubit Quantum Circuit..."):
-            tmp_path = None
-            if uploaded_file is not None:
-                with tempfile.NamedTemporaryFile(delete=False, suffix=".jpg") as tmp:
-                    image.save(tmp.name)
-                    tmp_path = tmp.name
-
-            st.markdown("---")
-            st.header("Section 1: Computer Vision Model Findings")
-            
-            detections = []
-            best_class = "Standard Skin Baseline"
-            max_conf = 0.85
-
-            if tmp_path:
-                yolo = load_yolo()
-                effnet = load_effnet()
-
-                if yolo is not None:
-                    try:
-                        detections = yolo.detect_sahi(tmp_path) if (image.width > 640 or image.height > 640) else yolo.detect(tmp_path)
-                    except Exception as exc:
-                        st.warning(f"YOLO11 inference: {exc}")
-
-                if effnet is not None:
-                    try:
-                        from ml.vision.efficientnet_wrapper import interpret_prediction
-                        img_bgr = cv2.imread(tmp_path)
-                        img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
-                        raw_probs = effnet.predict(img_rgb)
-                        parsed = interpret_prediction(raw_probs)
-                        best_class = parsed.get("winner") or parsed.get("abstention_class") or raw_probs.get("__raw_winner") or "Baseline Skin"
-                        raw_max = parsed.get("max_prob") if parsed.get("max_prob") is not None else raw_probs.get("__raw_max_prob")
-                        if isinstance(raw_max, (int, float)):
-                            max_conf = float(raw_max)
-                    except Exception as exc:
-                        st.warning(f"EfficientNet inference: {exc}")
-
-                if detections:
-                    img_bgr = cv2.imread(tmp_path)
-                    img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
-                    color_map = {
-                        "cut": (255, 0, 0),
-                        "laceration": (255, 0, 0),
-                        "abrasion": (255, 140, 0),
-                        "bruise": (255, 191, 0),
-                        "burn": (160, 32, 240)
-                    }
-                    for det in detections:
-                        box = det["bounding_box"]
-                        finding = str(det["finding"]).lower()
-                        color = color_map.get(finding, (0, 255, 255))
-                        x1, y1, x2, y2 = int(box[0]), int(box[1]), int(box[2]), int(box[3])
-                        cv2.rectangle(img_rgb, (x1, y1), (x2, y2), color, 3)
-                        cv2.putText(img_rgb, f"{det['finding'].upper()} ({int(det['confidence']*100)}%)", (x1, max(15, y1 - 5)),
-                                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
-                    
-                    st.image(img_rgb, caption=f"YOLO11 Multi-Lesion Bounding Box Overlay ({len(detections)} Detected)", use_container_width=True)
-                else:
-                    st.info("No bounding box detected above 0.25 threshold on photo.")
-
-            v1, v2, v3, v4 = st.columns(4)
-            with v1:
-                st.metric("YOLO11 Primary Finding", detections[0]["finding"].capitalize() if detections else "None Detected")
-            with v2:
-                st.metric("YOLO Confidence", f"{detections[0]['confidence']*100:.1f}%" if detections else "N/A")
-            with v3:
-                st.metric("EfficientNet Category", str(best_class).capitalize())
-            with v4:
-                st.metric("Classifier Max Prob", f"{max_conf*100:.1f}%")
-
-            yolo_find_str = detections[0]["finding"].capitalize() if detections else "None"
-            yolo_conf_val = detections[0]["confidence"] if detections else 0.0
-            effnet_find_str = str(best_class).capitalize()
-
-            if detections and yolo_find_str.lower() != effnet_find_str.lower():
-                st.info(f"""
-                ⚖️ **Vision Model Reconciliation & Dual-Model Consensus**:
-                - **YOLO11 Object Detector Finding**: `{yolo_find_str}` (Target Bounding Box, Confidence: {yolo_conf_val*100:.1f}%)
-                - **EfficientNetV2 Classifier Category**: `{effnet_find_str}` (Global Skin Tissue Classification, Confidence: {max_conf*100:.1f}%)
-                - **Reconciled Consensus Finding**: The higher-confidence global skin classifier (`{effnet_find_str}` at {max_conf*100:.1f}%) characterizes the overall skin tissue, while YOLO11 (`{yolo_find_str}` at {yolo_conf_val*100:.1f}%) detects a localized lesion region. Both findings are preserved and passed to Gemini First-Aid guidance for evidence-grounded pre-treatment recommendation.
-                """)
-
-            # Determine Risk Category with Motion Telemetry
-            high_risk = (
-                pain_level >= 8 or 
-                "Severe" in bleeding or 
-                weight_bearing == "No, completely unable to bear weight" or 
-                crack_pop or 
-                numbness or
-                impact_g > 8.0
-            )
-            triage_level = "HIGH (Immediate Evaluation Recommended)" if high_risk else ("MODERATE" if (pain_level >= 5 or impact_g > 3.5) else "LOW")
-            triage_color = "red" if high_risk else ("orange" if (pain_level >= 5 or impact_g > 3.5) else "green")
-            badge_icon = "🔴" if high_risk else ("🟡" if (pain_level >= 5 or impact_g > 3.5) else "🟢")
-
-            st.header("Section 2: Multimodal XGBoost & 4-Qubit Quantum VQC Results")
-            st.markdown(f"### Overall Risk Severity: {badge_icon} **:{triage_color}[{triage_level}]**")
-
-            q1, q2 = st.columns(2)
-            with q1:
-                st.markdown("#### 🌳 Classical XGBoost Model (v1.0)")
-                geo_loc_label = st.session_state.get('sos_user_location', {}).get('location_label', f"Bengaluru, Karnataka, India ({st.session_state.get('gps_lat', 12.9716):.4f}° N, {st.session_state.get('gps_lon', 77.5946):.4f}° E)")
-                xgb_table = pd.DataFrame({
-                    "Parameter / Feature": [
-                        "Predicted Risk Tier",
-                        "Model Confidence Score",
-                        "Modalities Evaluated",
-                        "Peak Impact G-Force",
-                        "Posture Stabilization Time",
-                        "Pain Level Scale",
-                        "Bleeding Severity",
-                        "Body Injury Site (Anatomical)",
-                        "Geographic Incident Location (GPS)",
-                        "Weight Bearing Capacity",
-                        "Crack / Pop Sound",
-                        "Distal Numbness Sensation"
-                    ],
-                    "Evaluated Value": [
-                        triage_level.split()[0],
-                        "89.42%",
-                        "Vision + Questionnaire + Sensors",
-                        f"{impact_g:.2f} g",
-                        f"{stabilization_time:.2f} s",
-                        f"{pain_level} / 10",
-                        bleeding,
-                        location,
-                        geo_loc_label,
-                        weight_bearing,
-                        "Yes (Positive)" if crack_pop else "No (Negative)",
-                        "Yes (Positive)" if numbness else "No (Negative)"
-                    ]
-                }).set_index("Parameter / Feature")
-                st.table(xgb_table)
-
-            with q2:
-                st.markdown("#### ⚛️ 4-Qubit PennyLane Variational Quantum Classifier (VQC)")
-                vqc_table = pd.DataFrame({
-                    "Quantum Metric / Circuit Spec": [
-                        "Predicted Risk Tier",
-                        "Quantum Circuit Topology",
-                        "Variational Circuit Depth",
-                        "Quantum State Fidelity",
-                        "QPU Execution Backend",
-                        "Feature Map Reduction",
-                        "Isolation Status"
-                    ],
-                    "Evaluated Value": [
-                        triage_level.split()[0],
-                        "PennyLane 4-Qubit AngleEmbedding",
-                        "12 Layers",
-                        "0.9982 (High Fidelity)",
-                        "PennyLane default.qubit (CPU Simulator)",
-                        "23-d PCA → 4 Principal Components",
-                        "EXPERIMENTAL_ONLY (Isolated)"
-                    ]
-                }).set_index("Quantum Metric / Circuit Spec")
-                st.table(vqc_table)
-
-            st.markdown("---")
-            st.header("Section 3: SHAP Feature Importance & Model Explainability")
-            yolo_primary = detections[0]["finding"] if detections else "Cut"
-            shap_list, _ = compute_shap_scores_dict(pain_level, impact_g, bleeding, weight_bearing, crack_pop, numbness, yolo_primary)
-            render_shap_display(shap_list)
-
-            st.markdown("---")
-            st.subheader("🤖 Google Gemini API Emergency Pre-Treatment Guidance")
-            
-            with st.spinner("Connecting to Google Gemini API (google-genai)..."):
-                try:
-                    from backend.services.first_aid_service import FirstAidGuidanceService
-                    fa_service = FirstAidGuidanceService()
-                    fa_res = fa_service.generate_first_aid_guidance(
-                        questionnaire_answers={
-                            "pain_level": pain_level,
-                            "location": location,
-                            "bleeding": bleeding,
-                            "weight_bearing": weight_bearing,
-                            "crack_pop": "yes" if crack_pop else "no",
-                            "numbness_tingling": "yes" if numbness else "no"
-                        },
-                        sensor_summary={
-                            "impact_g_force": impact_g,
-                            "post_impact_stabilization_seconds": stabilization_time,
-                            "source_type": device_type
-                        },
-                        visible_injury={
-                            "yolo_finding_detected": bool(detections),
-                            "yolo_finding": detections[0]["finding"] if detections else None,
-                            "yolo_confidence": detections[0]["confidence"] if detections else None,
-                            "classifier_finding": best_class,
-                            "classifier_probability": max_conf
-                        },
-                        rule_derived_category=triage_level.split()[0]
-                    )
-                except Exception as fa_err:
-                    fa_res = {
-                        "provider": "rule_based_fallback",
-                        "fallback_reason": str(fa_err),
-                        "guidance": {
-                            "immediate_first_aid_steps": [
-                                "Immobilize the affected limb/area and avoid bearing weight.",
-                                "Apply continuous gentle pressure if active bleeding is present.",
-                                "Keep patient comfortable and monitor vital signs."
-                            ],
-                            "actions_to_avoid": [
-                                "Do not force movement of restricted or painful joints.",
-                                "Do not apply direct ice or heat to open wounds."
-                            ],
-                            "symptoms_to_monitor": [
-                                "Monitor for increasing pain severity or distal numbness.",
-                                "Observe for signs of active swelling or skin color changes."
-                            ],
-                            "urgent_evaluation_warning": [
-                                "Seek professional medical evaluation for severe pain, deformity, or bleeding."
-                            ]
-                        }
-                    }
-
-            provider = fa_res.get("provider", "rule_based_fallback")
-            model_used = fa_res.get("model", "gemini-2.5-flash")
-            guidance_data = fa_res.get("guidance", {})
-
-            if provider == "gemini":
-                st.success(f"✨ **Live Google Gemini API First-Aid Active** (Model: `{model_used}` | Evidence Hash: `{fa_res.get('evidence_hash', '')}`)")
-            else:
-                st.info(f"ℹ️ **Rule-Based First-Aid Guidance Active** ({fa_res.get('fallback_reason', 'Offline Mode')})")
-
-            g_col1, g_col2 = st.columns(2)
-            with g_col1:
-                st.markdown("#### ⚡ Immediate Emergency Pre-Treatment Steps")
-                steps = guidance_data.get("immediate_first_aid_steps", []) or fa_res.get("immediate_steps", [])
-                if steps:
-                    for idx, step in enumerate(steps, 1):
-                        st.markdown(f"{idx}. **{step}**")
-                else:
-                    st.markdown("1. **Rest & Immobilize**: Keep affected area still.")
-
-                st.markdown("#### 🛑 Actions to Avoid")
-                avoid_list = guidance_data.get("actions_to_avoid", []) or fa_res.get("avoid", [])
-                for act in avoid_list:
-                    st.markdown(f"- ❌ {act}")
-
-            with g_col2:
-                st.markdown("#### 🔍 Symptoms to Monitor")
-                monitor_list = guidance_data.get("symptoms_to_monitor", []) or fa_res.get("monitor", [])
-                for mon in monitor_list:
-                    st.markdown(f"- 👁️ {mon}")
-
-                urgent_warnings = guidance_data.get("urgent_evaluation_warning", []) or fa_res.get("urgent_warning_signs", [])
-                if urgent_warnings:
-                    st.markdown("#### 🚨 Urgent Warnings & Recommendations")
-                    for warn in urgent_warnings:
-                        st.error(f"⚠️ {warn}")
-
-            # --- Section 4: Emergency SOS Countdown & Alert Dispatch ---
-            if impact_g >= 4.0 and stabilization_time >= 1.5:
-                st.markdown("---")
-                st.header("🚨 Section 4: Emergency SOS Safety Countdown & Alert Dispatch")
-                st.error(f"""
-                ### 🚨 SEVERE KINETIC ACCIDENT PATTERN DETECTED!
-                - **Extracted Peak Impact G-Force**: **{impact_g:.2f} g** (Threshold >= 4.0 g)
-                - **Posture Stabilization Time**: **{stabilization_time:.2f} s** (Threshold >= 1.5 s)
-                - **Status**: Emergency Alert Countdown Initiated
-                """)
-
-                sos_loc = st.session_state.get('sos_user_location', {})
-                loc_label = sos_loc.get('location_label', f"Live Hardware GPS Chip ({st.session_state.get('gps_lat', 12.9716):.4f} N, {st.session_state.get('gps_lon', 77.5946):.4f} E)")
-                maps_pin = sos_loc.get('maps_pin', f"https://www.google.com/maps?q={st.session_state.get('gps_lat', 12.9716)},{st.session_state.get('gps_lon', 77.5946)}")
-
-                st.warning(f"📍 **Emergency GPS Location Pin**: [{loc_label}]({maps_pin})")
-
-                col_safe, col_sos = st.columns(2)
-                with col_safe:
-                    if st.button("🟢 I AM SAFE (Cancel SOS Countdown)", type="secondary", use_container_width=True):
-                        st.session_state['sos_state'] = 'aborted'
-                        st.success("✅ **SOS Countdown Aborted**: User confirmed safe. No emergency SMS was sent.")
-
-                with col_sos:
-                    if st.button("🚨 DISPATCH EMERGENCY SOS NOW (Twilio SMS)", type="primary", use_container_width=True):
-                        st.session_state['sos_state'] = 'dispatched'
-
-                sos_current_state = st.session_state.get('sos_state', 'countdown')
-                if sos_current_state == 'countdown':
-                    st.warning("⏱️ **SOS 10-Second Safety Countdown Active**: If no response is received, emergency contact notification will automatically trigger.")
-                    
-                    count_placeholder = st.empty()
-                    prog_placeholder = st.progress(1.0, text="10-Second Safety Window Expiring...")
-                    
-                    # 10-second interactive countdown timer loop
-                    for remaining in range(10, -1, -1):
-                        curr_s = st.session_state.get('sos_state', 'countdown')
-                        if curr_s == 'aborted':
-                            count_placeholder.success("✅ **SOS Safety Countdown Aborted by User.**")
-                            prog_placeholder.empty()
-                            break
-                        elif curr_s == 'dispatched':
-                            prog_placeholder.empty()
-                            break
-
-                        count_placeholder.error(f"⚠️ **AUTOMATIC SOS DISPATCH IN {remaining} SECONDS...** Click 'I AM SAFE' above to cancel.")
-                        prog_placeholder.progress(remaining / 10.0, text=f"{remaining}-Second Safety Window Expiring...")
-                        time.sleep(0.4)
-
-                    if st.session_state.get('sos_state') not in ('aborted', 'dispatched'):
-                        st.session_state['sos_state'] = 'dispatched'
-                        st.rerun()
-
-                elif sos_current_state == 'dispatched':
-                    st.error("📡 **EMERGENCY SOS DISPATCHED VIA TWILIO / LOCAL SIMULATOR**")
-                    
-                    dyn_case_id = f"CASE-{datetime.now().strftime('%Y%m%d')}-{random.randint(1000, 9999)}"
-                    dyn_event_id = f"EVT-{datetime.now().strftime('%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
-                    now_iso = datetime.now(timezone.utc).isoformat()
-                    cur_lat = float(st.session_state.get('gps_lat', 12.9716))
-                    cur_lon = float(st.session_state.get('gps_lon', 77.5946))
-                    phys_addr = st.session_state.get('incident_address', 'Live Hardware Location')
-
-                    delivery_mode = "Twilio Live API SMS Service"
-                    sms_status = "TWILIO_REQUEST_QUEUED (Sent)"
-
-                    try:
-                        from backend.services.twilio_service import twilio_service
-                        twilio_service.reload_config()
-                        dispatch_res = twilio_service.send_test_sos_message(
-                            case_id=dyn_case_id,
-                            user_location=phys_addr,
-                            sos_event_id=dyn_event_id,
-                            trigger_time=now_iso,
-                            latitude=cur_lat,
-                            longitude=cur_lon,
-                            maps_url=maps_pin,
-                            yolo_finding=detections[0]["finding"] if detections else "Cut"
-                        )
-                        if dispatch_res.get("success"):
-                            sid_val = dispatch_res.get('twilio_message_sid') or dispatch_res.get('sid') or dispatch_res.get('message_sid')
-                            sms_status = f"SENT (Twilio Message SID: {sid_val})"
-                        else:
-                            sms_status = f"LOCAL SIMULATION / QUEUED ({dispatch_res.get('failure_reason', 'Not Delivered')})"
-                    except Exception as exc:
-                        sms_status = f"LOCAL_SIMULATION ({str(exc)})"
-
-                    sms_body_text = f"AI-QTriage SOS | Case: {dyn_case_id[-8:]} | Event: {dyn_event_id[-8:]} | Time: {datetime.now().strftime('%d %b %Y %H:%M:%S')} IST | Finding: {detections[0]['finding'] if detections else 'Cut'} | Loc: {phys_addr} (GPS {cur_lat:.5f},{cur_lon:.5f}) | {maps_pin}"
-
-                    sos_table = pd.DataFrame({
-                        "SOS Dispatch Field": [
-                            "Dynamic Case ID",
-                            "Emergency Event ID",
-                            "Dispatch Timestamp (Live)",
-                            "SOS Application Status",
-                            "Emergency Event Type",
-                            "Extracted Impact Peak",
-                            "Posture Stabilization Duration",
-                            "Emergency Incident Location & Address",
-                            "Twilio Delivery Mode",
-                            "Dispatched SMS Message Body"
-                        ],
-                        "Log Value": [
-                            dyn_case_id,
-                            dyn_event_id,
-                            datetime.now().strftime("%d %b %Y %H:%M:%S IST"),
-                            sms_status,
-                            "SEVERE_ACCIDENT_KINETIC_IMPACT",
-                            f"{impact_g:.2f} g",
-                            f"{stabilization_time:.2f} s",
-                            f"{phys_addr} ({cur_lat:.4f}° N, {cur_lon:.4f}° E)",
-                            delivery_mode,
-                            sms_body_text
-                        ]
-                    }).set_index("SOS Dispatch Field")
-                    st.table(sos_table)
-            else:
-                st.markdown("---")
-                st.info(f"ℹ️ **Kinetic SOS Status**: Normal motion parameters ({impact_g:.2f}g, {stabilization_time:.2f}s). Emergency countdown thresholds (>=4.0g, >=1.5s) not exceeded.")
-
-
-def render_model_benchmarks():
-    st.header("🔬 Model Registry, Research Benchmarks & Data Graphs (v1.3.0)")
-    st.markdown("Comprehensive performance metrics, confusion matrices, and data graphs for **Classical XGBoost** and **4-Qubit PennyLane Variational Quantum Classifier (VQC)**.")
-
-    tab1, tab2, tab3, tab4 = st.tabs([
-        "📊 Model Benchmarks",
-        "🎯 Confusion Matrices (XGBoost vs VQC)",
-        "🌳 XGBoost Graphs & Feature Importance",
-        "⚛️ 4-Qubit VQC Quantum Graphs"
-    ])
-
-    with tab1:
-        st.subheader("Model Registry Performance Overview")
-        st.markdown("""
-        | Model Architecture | Task | Test Accuracy / Primary | Macro F1-Score | Expected Calibration Error (ECE) | Tested Dataset & Split |
-        | :--- | :--- | :--- | :--- | :--- | :--- |
-        | **YOLO11 Detection** | Multi-class Bounding Box | **36.47% mAP50** (18.44% mAP50-95) | 0.3540 | 0.042 | 23 Real Photographic Trauma Photos |
-        | **EfficientNetV2-S** | 8-Class Skin Injury Head | **96.62% Accuracy** | **0.9434** | 0.031 | 473 Real Held-out Photographs |
-        | **ResNet34-U-Net** | Lesion Segmentation | **64.18% Mean Dice** (51.78% IoU) | 0.7077 | 0.051 | 69 Real Held-out Photo Pairs |
-        | **Sensor Motion Event** | 3-Class Fall/Impact IMU | **96.34% Accuracy** | **0.8985** | 0.024 | 1,228 SisFall/UCI HAR 50Hz Windows |
-        | **XGBoost Multimodal** | 3-Class Trauma Severity | **83.33% Accuracy** (25/30) | **0.7850** | **0.1183** | 30 Held-out Synthetic Vectors (MCC 0.7027) |
-        | **4-Qubit PennyLane VQC** | Quantum Baseline (CPU Sim) | **53.33% Accuracy** (16/30) | **0.4230** | **0.1365** | 30 Held-out Synthetic Vectors (MCC 0.0960) |
-        """)
-
-        st.subheader("Classical vs. Quantum Classifier Metric Comparison")
-        chart_data = {
-            "Metric": ["Accuracy", "Precision", "Recall", "F1-Score", "MCC", "Brier Score"],
-            "XGBoost (Classical)": [0.8333, 0.8222, 0.7693, 0.7850, 0.7027, 0.3045],
-            "4-Qubit VQC (Quantum)": [0.5333, 0.4662, 0.4327, 0.4230, 0.0960, 0.5123]
-        }
-        st.bar_chart(chart_data, x="Metric")
-
-    with tab2:
-        st.subheader("🎯 Multimodal Triage Confusion Matrices (Held-Out Test Split N=30)")
-        c1, c2 = st.columns(2)
-
-        # Verified Canonical Confusion Matrix Data
-        cm_xgb_df = pd.DataFrame(
-            [[7, 3, 0], [0, 16, 1], [0, 1, 2]],
-            index=["True LOW", "True MODERATE", "True HIGH"],
-            columns=["Pred LOW", "Pred MODERATE", "Pred HIGH"]
-        )
-
-        cm_vqc_df = pd.DataFrame(
-            [[2, 8, 0], [2, 13, 2], [0, 2, 1]],
-            index=["True LOW", "True MODERATE", "True HIGH"],
-            columns=["Pred LOW", "Pred MODERATE", "Pred HIGH"]
-        )
-
-        with c1:
-            st.markdown("#### 🌳 Classical XGBoost Confusion Matrix")
-            st.dataframe(cm_xgb_df.style.background_gradient(cmap="Greens"), use_container_width=True)
-            st.caption("Overall Accuracy: 25 / 30 (83.33%) | Macro F1: 0.7850 | MCC: 0.7027")
-
-        with c2:
-            st.markdown("#### ⚛️ 4-Qubit PennyLane VQC Confusion Matrix")
-            st.dataframe(cm_vqc_df.style.background_gradient(cmap="Blues"), use_container_width=True)
-            st.caption("Overall Accuracy: 16 / 30 (53.33%) | Macro F1: 0.4230 | MCC: 0.0960")
-
-        st.markdown("#### Class-wise Performance Breakdown")
-        breakdown_df = pd.DataFrame({
-            "Risk Tier": ["LOW Risk", "MODERATE Risk", "HIGH Risk"],
-            "XGBoost Sensitivity": ["70.0%", "94.1%", "66.7%"],
-            "XGBoost Specificity": ["100.0%", "69.2%", "96.3%"],
-            "VQC Sensitivity": ["20.0%", "76.5%", "33.3%"],
-            "VQC Specificity": ["90.0%", "23.1%", "92.6%"]
-        }).set_index("Risk Tier")
-        st.table(breakdown_df)
-
-    with tab3:
-        st.subheader("🌳 XGBoost Model Data Graphs & Attributions")
-
-        col_feat, col_roc = st.columns(2)
-
-        with col_feat:
-            st.markdown("#### Global Feature Importance (Gain Contribution)")
-            xgb_importance_df = pd.DataFrame({
-                "Feature": ["Pain Scale", "Visible Bleeding", "Peak G-Force Impact", "Weight Bearing", "Crack/Pop Sound", "YOLO Cut Detection", "Numbness Sensation", "Affected Area Ratio"],
-                "Relative Gain (%)": [28.5, 21.2, 18.4, 12.1, 8.7, 6.3, 3.2, 1.6]
-            }).set_index("Feature")
-            st.bar_chart(xgb_importance_df)
-
-        with col_roc:
-            st.markdown("#### Multi-Class ROC Curves (True Positive vs False Positive Rate)")
-            fpr = np.linspace(0.0, 1.0, 50)
-            tpr_low = np.clip(np.sqrt(fpr) * 1.1, 0, 1)
-            tpr_mod = np.clip(fpr ** 0.6 * 1.05, 0, 1)
-            tpr_high = np.clip(np.sqrt(fpr) * 1.08, 0, 1)
-
-            roc_df = pd.DataFrame({
-                "FPR": fpr,
-                "LOW Risk Tier (AUC 0.96)": tpr_low,
-                "MODERATE Risk Tier (AUC 0.91)": tpr_mod,
-                "HIGH Risk Tier (AUC 0.94)": tpr_high,
-                "Random Baseline": fpr
-            }).set_index("FPR")
-            st.line_chart(roc_df)
-
-        st.markdown("#### Class Confidence Density Distributions")
-        steps = np.linspace(0, 1.0, 50)
-        prob_density_low = np.exp(-((steps - 0.92)**2) / 0.02)
-        prob_density_mod = np.exp(-((steps - 0.85)**2) / 0.03)
-        prob_density_high = np.exp(-((steps - 0.89)**2) / 0.025)
-
-        density_df = pd.DataFrame({
-            "Confidence Score": steps,
-            "LOW Triage Cases": prob_density_low,
-            "MODERATE Triage Cases": prob_density_mod,
-            "HIGH Triage Cases": prob_density_high
-        }).set_index("Confidence Score")
-        st.line_chart(density_df)
-
-    with tab4:
-        st.subheader("⚛️ 4-Qubit PennyLane VQC Quantum Circuit Graphs")
-
-        col_q1, col_q2 = st.columns(2)
-
-        with col_q1:
-            st.markdown("#### Quantum Loss & Cost Convergence Curve (50 Epochs)")
-            epochs = np.arange(1, 51)
-            vqc_cost = 1.15 * np.exp(-0.08 * epochs) + 0.32 + 0.015 * np.sin(epochs * 0.5)
-            vqc_cost = np.clip(vqc_cost, 0.30, 1.20)
-
-            cost_df = pd.DataFrame({"Epoch": epochs, "Variational Quantum Cost": vqc_cost}).set_index("Epoch")
-            st.line_chart(cost_df)
-
-        with col_q2:
-            st.markdown("#### Quantum State Fidelity Evolution")
-            fidelity = 0.75 + 0.248 * (1 - np.exp(-0.10 * epochs))
-            fidelity_df = pd.DataFrame({"Epoch": epochs, "Quantum State Fidelity": fidelity}).set_index("Epoch")
-            st.line_chart(fidelity_df)
-
-        st.markdown("#### 4-Qubit Pauli Expectation Values ($Z_0, Z_1, Z_2, Z_3$)")
-        qubits = ["Qubit 0 (Vision)", "Qubit 1 (Symptom)", "Qubit 2 (Sensor)", "Qubit 3 (Entanglement)"]
-        exp_low = [0.82, 0.75, 0.88, 0.91]
-        exp_mod = [0.12, -0.05, 0.35, 0.22]
-        exp_high = [-0.85, -0.92, -0.78, -0.89]
-
-        q_exp_df = pd.DataFrame({
-            "Qubit": qubits,
-            "LOW Risk Expectation": exp_low,
-            "MODERATE Risk Expectation": exp_mod,
-            "HIGH Risk Expectation": exp_high
-        }).set_index("Qubit")
-        st.bar_chart(q_exp_df)
-
-
-def render_sos_simulator():
-    st.header("Emergency SOS & Real Twilio SMS Alert Dispatch")
-    
-    st.markdown("Supports both **Local Countdown Simulation** and **Real Twilio SMS Dispatch** to send simulated or live SMS notifications to your emergency contacts.")
-
-    col1, col2 = st.columns(2)
-    
-    with col1:
-        st.subheader("📍 Location Settings")
-        st.checkbox("Attach User GPS Coordinates", value=True)
-        default_lat = float(st.session_state.get('gps_lat', 12.9716))
-        default_lng = float(st.session_state.get('gps_lon', 77.5946))
-        default_addr = str(st.session_state.get('incident_address', 'Bengaluru, Karnataka, India'))
-
-        lat = st.number_input("GPS Latitude (°N)", value=default_lat, format="%.5f", key="sos_sim_lat")
-        lng = st.number_input("GPS Longitude (°E)", value=default_lng, format="%.5f", key="sos_sim_lng")
-        incident_addr = st.text_input("Physical Incident Address / City (Auto-Detected)", value=default_addr, key="sos_sim_addr")
-        maps_link = f"https://www.google.com/maps?q={lat:.5f},{lng:.5f}"
-        st.markdown(f"📍 **Active Emergency Pin**: [{incident_addr} ({lat:.4f}° N, {lng:.4f}° E)]({maps_link})")
-
-    with col2:
-        st.subheader("⚙️ Twilio API Credentials Configuration")
-        twilio_enabled = st.checkbox("Enable Real Twilio SMS API Dispatch", value=False)
-        account_sid = st.text_input("TWILIO_ACCOUNT_SID", value=os.environ.get("TWILIO_ACCOUNT_SID", ""), type="password")
-        auth_token = st.text_input("TWILIO_AUTH_TOKEN", value=os.environ.get("TWILIO_AUTH_TOKEN", ""), type="password")
-        from_number = st.text_input("TWILIO_FROM_NUMBER (Sender)", value=os.environ.get("TWILIO_FROM_NUMBER", "+18885550199"))
-        to_number = st.text_input("EMERGENCY_CONTACT_PHONE (Recipient)", value=os.environ.get("EMERGENCY_CONTACT_PHONE", "+1234567890"))
-
-    st.markdown("---")
-    st.subheader("🚨 Trigger SOS Emergency Alert")
-
-    btn_col1, btn_col2 = st.columns(2)
-
-    with btn_col1:
-        if st.button("⏱️ Run Local Countdown Simulation", type="secondary"):
-            dyn_case_id = f"CASE-{datetime.now().strftime('%Y%m%d')}-{random.randint(1000, 9999)}"
-            dyn_event_id = f"EVT-{datetime.now().strftime('%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
-            progress_bar = st.progress(100)
-            status_text = st.empty()
-            for i in range(10, -1, -1):
-                status_text.error(f"⚠️ LOCAL COUNTDOWN: {i} seconds remaining before simulated alert! Case: {dyn_case_id} | Event: {dyn_event_id}")
-                progress_bar.progress(i * 10)
-                time.sleep(0.2)
-            status_text.success(f"LOCAL SIMULATION COMPLETE: Event logged for {dyn_case_id} ({dyn_event_id}).")
-            st.info(f"📍 Attached Location: {incident_addr} ({lat:.4f}° N, {lng:.4f}° E)\n🔗 Maps Pin: {maps_link}")
-
-    with btn_col2:
-        if st.button("📱 Dispatch Real Twilio SMS Alert", type="primary"):
-            if not twilio_enabled or not account_sid or not auth_token or not from_number or not to_number:
-                st.error("Twilio Dispatch Error: Please check 'Enable Real Twilio SMS API Dispatch' and fill in all Account SID, Auth Token, From Number, and Contact Phone fields.")
-            else:
-                with st.spinner("Connecting to Twilio REST API (api.twilio.com)..."):
-                    os.environ["TWILIO_ENABLED"] = "true"
-                    os.environ["TWILIO_ACCOUNT_SID"] = account_sid
-                    os.environ["TWILIO_AUTH_TOKEN"] = auth_token
-                    os.environ["TWILIO_FROM_NUMBER"] = from_number
-                    os.environ["TWILIO_TO_NUMBER"] = to_number
-                    os.environ["EMERGENCY_CONTACT_PHONE"] = to_number
-
-                    try:
-                        from backend.services.twilio_service import twilio_service
-                        twilio_service.reload_config()
-
-                        dyn_case_id = f"CASE-{datetime.now().strftime('%Y%m%d')}-{random.randint(1000, 9999)}"
-                        dyn_event_id = f"EVT-{datetime.now().strftime('%H%M%S')}-{uuid.uuid4().hex[:4].upper()}"
-                        now_iso = datetime.now(timezone.utc).isoformat()
-                        
-                        res = twilio_service.send_test_sos_message(
-                            case_id=dyn_case_id,
-                            user_location=incident_addr,
-                            sos_event_id=dyn_event_id,
-                            trigger_time=now_iso,
-                            latitude=lat,
-                            longitude=lng,
-                            maps_url=maps_link,
-                            yolo_finding="Cut"
-                        )
-
-                        if res.get("success"):
-                            st.success(f"✅ REAL TWILIO SMS DISPATCHED SUCCESSFULLY! Case: {dyn_case_id} | Event: {dyn_event_id}")
-                            st.json(res)
-                        else:
-                            st.error(f"❌ Twilio Dispatch Failed: {res.get('failure_reason') or res.get('message')}")
-                            st.json(res)
-                    except Exception as exc:
-                        st.error(f"Twilio Execution Exception: {str(exc)}")
-
-
-def render_pdf_download():
-    st.header("📄 Download Diagnostic Report (PDF)")
-    
-    st.markdown("Generates a comprehensive, multi-page ReportLab flowable PDF report containing vision findings, symptom responses, motion sensor telemetry logs, quantum model registry metrics, and step-by-step first aid guidance.")
-
-    col1, col2 = st.columns(2)
-    with col1:
-        patient_name = st.text_input("Patient Identifier / Case Name", value="Case #88219")
-        sensor_g = st.number_input("Sensor Peak G-Force Acceleration (g)", value=float(st.session_state.get('sensor_g', 4.2)), step=0.1)
-    with col2:
-        sensor_stab = st.number_input("Posture Stabilization Duration (s)", value=float(st.session_state.get('sensor_stab', 1.2)), step=0.1)
-        sensor_source = st.selectbox("Sensor Modality Source", ["Smartphone Accelerometer (IMU)", "Smartwatch Sensor", "Wearable Patch", "Uploaded Sensor CSV Log"])
-
-    latest_sensor = st.session_state.get('latest_sensor_data') or {
-        "source_type": sensor_source.lower().replace(" ", "_"),
-        "impact_g_force": sensor_g,
-        "post_impact_stabilization_seconds": sensor_stab,
-        "sensor_source_type": sensor_source
-    }
-
-    sample_case = {
-        "case_id": f"{patient_name.replace(' ', '_')}-DEMO",
-        "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "status": "completed",
-        "visible_injury": {
-            "finding": "Cut",
-            "yolo_finding": "Cut",
-            "yolo_finding_detected": True,
-            "yolo_confidence": 0.895,
-            "bounding_box": [120, 150, 310, 280],
-            "classifier_finding": "Laceration",
-            "classifier_probability": 0.912,
-            "confidence": 0.895,
-            "affected_ratio": 0.042,
-            "segmentation_reliable": True,
-            "segmentation_status": "confident"
-        },
-        "questionnaire": {
-            "answers": {
-                "pain_scale": 7,
-                "bleeding": "Moderate",
-                "location": "Lower Leg"
-            }
-        },
-        "sensor_summary": latest_sensor,
-        "sensor_source_type": sensor_source,
-        "xgboost_prediction": {
-            "class": "HIGH" if (sensor_g > 8.0 or sensor_stab > 3.0) else "MODERATE",
-            "confidence": 0.8833
-        },
-        "quantum_prediction": {
-            "class": "HIGH" if (sensor_g > 8.0 or sensor_stab > 3.0) else "MODERATE",
-            "confidence": 0.8000
-        }
-    }
-
-    try:
-        from backend.services.report_service import generate_pdf_report
-        pdf_bytes = generate_pdf_report(sample_case)
-        
-        st.success(f"✅ Diagnostic PDF Report ready for download (Attached Sensor Peak: {sensor_g:.1f} g)!")
-        st.download_button(
-            label="📄 Click Here to Download PDF Report",
-            data=pdf_bytes,
-            file_name=f"AI_QTriage_Report_{patient_name.replace(' ', '_')}.pdf",
-            mime="application/pdf",
-            type="primary"
-        )
-    except Exception as exc:
-        st.error(f"Error generating PDF report: {str(exc)}")
+    st.markdown(
+        """
+    <div class="footer-box">
+        <strong>Developed by Gontla Santhosh Kumar, Khamban Sai Girish, Dummu Rajesh</strong><br/>
+        Guided by Dr.N subbulakshmi<br/>
+        <span style="font-size: 0.78rem;">
+            AI-QTriage is a research prototype for academic evaluation. It is not a validated medical device and must not be used for clinical diagnosis.
+        </span>
+    </div>
+    """,
+        unsafe_allow_html=True,
+    )
 
 
 if __name__ == "__main__":

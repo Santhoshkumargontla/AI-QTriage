@@ -1,0 +1,62 @@
+{
+  "timestamp": "2026-10-12T17:05:00Z",
+  "environment": {
+    "os": "Windows 11",
+    "python": "3.14.5",
+    "node": "v24.16.0",
+    "npm": "11.11.1",
+    "nextjs": "16.3.0",
+    "pytest": "8.4.1",
+    "code_revision_tested": "273dc2789dc5734b1226c60905242815ae8c9b32",
+    "base_documentation_commit": "9e460bfb12f08add3d6a071cb82e94dc764c11aa",
+    "current_synchronized_head_sha": "bb513dd6bbe0cb1e4003528fad56caddcdd2782f",
+    "git_branch": "main",
+    "remote_origin": "https://github.com/Santhoshkumargontla/AI-QTriage.git"
+  },
+  "backend_pytest": {
+    "command": "backend\\venv\\Scripts\\pytest.exe backend/tests/ -q",
+    "exit_code": 0,
+    "status": "PASS",
+    "passed": 244,
+    "failed": 0,
+    "warnings": 3,
+    "duration_seconds": 196.69,
+    "code_revision_tested": "273dc2789dc5734b1226c60905242815ae8c9b32",
+    "details": "All 244 tests passed across backend/tests/ including core pipeline, calibration, OOD/blank image reliability, test_phase1_split_integrity, and test_model_checkpoint_integrity."
+  },
+  "integrity_regression_suite": {
+    "command": "backend\\venv\\Scripts\\pytest.exe backend/tests/test_phase1_split_integrity.py backend/tests/test_model_checkpoint_integrity.py backend/tests/test_research_registry_consistency.py -q",
+    "exit_code": 0,
+    "status": "PASS",
+    "passed": 14,
+    "failed": 0,
+    "warnings": 3,
+    "duration_seconds": 21.85,
+    "details": "14 targeted Phase 1 regression tests passed covering duplicate isolation, 0 cross-split leakage, canonical checkpoint existence and exact SHA-256 byte-matching."
+  },
+  "frontend_typescript": {
+    "command": "npx tsc --noEmit",
+    "cwd": "frontend",
+    "exit_code": 0,
+    "status": "PASS",
+    "errors": 0,
+    "details": "TypeScript compiler finished with zero type errors."
+  },
+  "frontend_lint": {
+    "command": "npm run lint",
+    "cwd": "frontend",
+    "exit_code": 0,
+    "status": "PASS",
+    "errors": 0,
+    "warnings": 12,
+    "details": "ESLint passed with 0 errors and 12 unused variable / effect dependency warnings."
+  },
+  "frontend_build": {
+    "command": "npm run build",
+    "cwd": "frontend",
+    "exit_code": 0,
+    "status": "PASS",
+    "details": "Turbopack Next.js 16.3.0 production build completed successfully in 8.0s. All 7 static and dynamic app routes generated without error."
+  },
+  "overall_status": "PASS"
+}

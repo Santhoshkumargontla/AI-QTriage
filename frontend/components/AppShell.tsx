@@ -232,7 +232,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               Developed by Gontla Santhosh Kumar, Khamban Sai Girish, Dummu Rajesh
             </p>
             <p>
-              Guided by Dr. Subba Lakshmi
+              Guided by Dr.N subbulakshmi
             </p>
             <p className="pt-1 border-t border-[var(--border-card)] text-[11px] sm:text-xs">
               AI-QTriage is a research prototype for academic evaluation. It is not a validated medical device and must not be used for clinical diagnosis.

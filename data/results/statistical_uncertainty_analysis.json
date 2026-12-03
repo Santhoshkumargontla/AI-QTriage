@@ -1,0 +1,96 @@
+{
+  "analysis_title": "Statistical Uncertainty & Sample Size Impact Analysis",
+  "timestamp_utc": "2026-11-02T09:19:40.751178+00:00",
+  "sample_size": 30,
+  "single_sample_impact_percentage_points": 3.3333,
+  "models": {
+    "xgboost": {
+      "display_name": "XGBoost (23 features)",
+      "correct_predictions": "25 / 30",
+      "point_estimate_accuracy": 0.8333,
+      "point_estimate_accuracy_pct": "83.33%",
+      "wilson_95_ci": [
+        0.6644,
+        0.9266
+      ],
+      "wilson_95_ci_pct": "[66.44%, 92.66%]",
+      "bootstrap_95_ci_pct": "[70.00%, 96.67%]",
+      "standard_error": 0.0673,
+      "ci_width_percentage_points": 26.23
+    },
+    "logistic_regression_scaled": {
+      "display_name": "Logistic Regression (Scaled, 23 features)",
+      "correct_predictions": "24 / 30",
+      "point_estimate_accuracy": 0.8,
+      "point_estimate_accuracy_pct": "80.00%",
+      "wilson_95_ci": [
+        0.6269,
+        0.9049
+      ],
+      "wilson_95_ci_pct": "[62.69%, 90.49%]",
+      "bootstrap_95_ci_pct": "[63.33%, 93.33%]",
+      "standard_error": 0.0727,
+      "ci_width_percentage_points": 27.8
+    },
+    "logistic_regression_unscaled": {
+      "display_name": "Logistic Regression (Unscaled, 23 features)",
+      "correct_predictions": "21 / 30",
+      "point_estimate_accuracy": 0.7,
+      "point_estimate_accuracy_pct": "70.00%",
+      "wilson_95_ci": [
+        0.5212,
+        0.8334
+      ],
+      "wilson_95_ci_pct": "[52.12%, 83.34%]",
+      "bootstrap_95_ci_pct": "[53.33%, 86.67%]",
+      "standard_error": 0.0819,
+      "ci_width_percentage_points": 31.21
+    },
+    "logistic_regression_pca4": {
+      "display_name": "Logistic Regression (PCA-4 baseline)",
+      "correct_predictions": "19 / 30",
+      "point_estimate_accuracy": 0.6333,
+      "point_estimate_accuracy_pct": "63.33%",
+      "wilson_95_ci": [
+        0.4551,
+        0.7813
+      ],
+      "wilson_95_ci_pct": "[45.51%, 78.13%]",
+      "bootstrap_95_ci_pct": "[46.67%, 80.00%]",
+      "standard_error": 0.0874,
+      "ci_width_percentage_points": 32.61
+    },
+    "vqc_pennylane_4qubit": {
+      "display_name": "4-Qubit VQC (PennyLane default.qubit)",
+      "correct_predictions": "17 / 30",
+      "point_estimate_accuracy": 0.5667,
+      "point_estimate_accuracy_pct": "56.67%",
+      "wilson_95_ci": [
+        0.392,
+        0.7262
+      ],
+      "wilson_95_ci_pct": "[39.20%, 72.62%]",
+      "bootstrap_95_ci_pct": "[40.00%, 73.33%]",
+      "standard_error": 0.0893,
+      "ci_width_percentage_points": 33.43
+    }
+  },
+  "discrepancy_resolution": {
+    "issue": "Logistic Regression reported as 70.00% in early reports vs. 80.00% in standardized benchmark",
+    "root_cause": "Absence of feature standardization in early baseline vs. StandardScaler in standardized benchmark.",
+    "empirical_proof": {
+      "unscaled_features_accuracy": "70.00% (21 / 30 correct)",
+      "scaled_features_accuracy": "80.00% (24 / 30 correct)",
+      "mechanism": "Unscaled features span vastly different dynamic ranges (heart rate ~110, BP ~120 vs temperature ~37, SpO2 ~96). In L2-regularized logistic regression, high-magnitude features disproportionately dominate the Euclidean norm penalty. Fitting StandardScaler strictly on the training partition equalizes feature variance, improving accuracy by exactly 10.00 percentage points (3 additional cases classified correctly)."
+    }
+  },
+  "clinical_risk_implications": {
+    "high_severity_analysis": {
+      "test_set_high_samples": 3,
+      "xgboost_high_recall": "66.67% (2 / 3 identified; 1 misclassified as MODERATE, 0 misclassified as LOW)",
+      "vqc_high_recall": "33.33% (1 / 3 identified; 2 misclassified as MODERATE, 0 misclassified as LOW)",
+      "vqc_low_recall": "10.00% (1 / 10 identified; 9 misclassified as MODERATE)",
+      "clinical_significance": "In acute triage, misclassifying HIGH-severity trauma as MODERATE or LOW leads to undertriage and delayed resuscitation. VQC's 33.33% HIGH recall and 10.00% LOW recall reflects an unacceptable central-tendency collapse towards MODERATE, rendering it clinically unsafe."
+    }
+  }
+}

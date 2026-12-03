@@ -1,0 +1,63 @@
+{
+  "audit_version": "2.0.0-final-reconciled",
+  "timestamp": "2026-10-12T16:30:00Z",
+  "git_state": {
+    "branch": "main",
+    "code_revision_tested": "273dc2789dc5734b1226c60905242815ae8c9b32",
+    "code_revision_tested_message": "fix(phase1): resolve 6 audit issues, eliminate data leakage, retrain models, add integrity test suite",
+    "base_documentation_commit": "9e460bfb12f08add3d6a071cb82e94dc764c11aa",
+    "base_documentation_commit_message": "docs: sync Phase 1 verification reports with committed HEAD SHA",
+    "current_synchronized_head_sha": "bb513dd6bbe0cb1e4003528fad56caddcdd2782f",
+    "remote_origin_url": "https://github.com/Santhoshkumargontla/AI-QTriage.git",
+    "remote_head_sha": "bb513dd6bbe0cb1e4003528fad56caddcdd2782f",
+    "is_in_sync_with_remote": true,
+    "working_tree_tracked_files_status": "clean",
+    "audit_lineage": "273dc278 (code tested) -> 9e460bfb (base docs) -> d61e2311 -> 1ee76574 -> 6c7d7315 -> 142f8e37 -> c9323a41 -> bb513dd6 (audit baseline synchronized)",
+    "untracked_scratch_scripts_count": 0,
+    "untracked_scratch_note": "Audit scripts tracked in scratch/audit_evidence/ for full reproducibility."
+  },
+  "checkpoint_hash_verification": {
+    "yolo11": {
+      "path": "ml\\models\\vision\\yolo11_injury_best.pt",
+      "actual_sha256": "857880192ebfbc4b6934a033cf7df78310885291ef00a5dd691576c6fbc4bff9",
+      "metadata_sha256": "857880192ebfbc4b6934a033cf7df78310885291ef00a5dd691576c6fbc4bff9",
+      "match": true,
+      "file_size": 5433882
+    },
+    "efficientnetv2": {
+      "path": "ml\\models\\vision\\efficientnetv2_injury_best.pt",
+      "actual_sha256": "8cb4263e70b1e020ecc6324dca9b760f38074fd7778a6b814bcb10018d58a57a",
+      "metadata_sha256": "8cb4263e70b1e020ecc6324dca9b760f38074fd7778a6b814bcb10018d58a57a",
+      "match": true,
+      "file_size": 81650563
+    },
+    "unet": {
+      "path": "ml\\models\\vision\\unet_injury_best.pt",
+      "actual_sha256": "3c7f3f39196d71b9d8d58d1fcfc7438b4ae23d75fbd8195ae7da7b1fcb9660d1",
+      "metadata_sha256": "3c7f3f39196d71b9d8d58d1fcfc7438b4ae23d75fbd8195ae7da7b1fcb9660d1",
+      "match": true,
+      "file_size": 97917463
+    },
+    "sensor": {
+      "path": "ml\\models\\sensor_motion_best.json",
+      "actual_sha256": "4980d2150f379dadf1fef4d8ed61eaf298e67cff8ec495f053d80e9b13e6569d",
+      "metadata_sha256": "4980d2150f379dadf1fef4d8ed61eaf298e67cff8ec495f053d80e9b13e6569d",
+      "match": true,
+      "file_size": 582892
+    },
+    "xgboost": {
+      "path": "ml\\models\\xgboost_best.json",
+      "actual_sha256": "b57c5cd4f844202aad62feecc8e30e03e46303f2e3e98a3337690107244f9e25",
+      "metadata_sha256": "b57c5cd4f844202aad62feecc8e30e03e46303f2e3e98a3337690107244f9e25",
+      "match": true,
+      "file_size": 199210
+    },
+    "vqc": {
+      "path": "ml\\models\\vqc\\vqc_weights.npz",
+      "actual_sha256": "c818299beb1ff7e44bc1fa729a14befc6fd0ab63474205948b76897960e79412",
+      "metadata_sha256": "c818299beb1ff7e44bc1fa729a14befc6fd0ab63474205948b76897960e79412",
+      "match": true,
+      "file_size": 1086
+    }
+  }
+}

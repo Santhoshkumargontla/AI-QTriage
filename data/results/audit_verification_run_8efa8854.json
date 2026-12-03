@@ -1,7 +1,7 @@
 {
   "target_case_id": "8efa8854-3391-4ab1-ae76-6ae3cfb47d86",
-  "execution_timestamp_utc": "2026-11-01T19:38:07.734768+00:00",
-  "git_commit_sha": "3ab1426de148eccc7948147894579a4ee6400b08",
+  "execution_timestamp_utc": "2026-11-02T10:23:31.438348+00:00",
+  "git_commit_sha": "fc924b9a855ea6f864dfc0ace814223cf93a32a4",
   "total_checks": 19,
   "passed_checks": 19,
   "status": "PASSED",
@@ -31,30 +31,30 @@
     {
       "check_num": 3,
       "category": "CODE-CONTRACT",
-      "name": "3. Classical XGBoost Exact Prediction",
+      "name": "3. Classical XGBoost Prediction Contract",
       "passed": true,
-      "detail": "Class=HIGH, Probability=0.665 (Expected ~0.665)"
+      "detail": "Class=HIGH, Probability=0.665, Provenance=SYNTHETIC"
     },
     {
       "check_num": 4,
       "category": "CODE-CONTRACT",
       "name": "4. SHAP TreeExplainer Top Attributions",
       "passed": true,
-      "detail": "Top=peak_g_force, peak_g_force=+1.576, pain_level=+0.271 in margin log-odds"
+      "detail": "Top=peak_g_force, peak_g_force=+1.576, pain_level=+0.271 in margin log-odds (23 features verified)"
     },
     {
       "check_num": 5,
       "category": "GOVERNANCE & SAFETY",
-      "name": "5. Vision Disagreement Preservation",
+      "name": "5. Vision Hypothesis & Safety Preservation",
       "passed": true,
-      "detail": "YOLO=burn (58.0%) vs EfficientNet=bruise (98.6%)"
+      "detail": "YOLO=burn (58.0%) vs EfficientNet=bruise (prob=98.6%)"
     },
     {
       "check_num": 6,
       "category": "GOVERNANCE & SAFETY",
       "name": "6. U-Net Reliability Gate Enforced",
       "passed": true,
-      "detail": "Reliable=False, Area=None, RawPositivePixels=0"
+      "detail": "Gate CLOSED (0 px / unreliable mask withheld as N/A), RawPositivePixels=0"
     },
     {
       "check_num": 7,
@@ -103,21 +103,21 @@
       "category": "CLIENT BINDING / SSR",
       "name": "13. Frontend Live SSR & Client Contract Validation",
       "passed": true,
-      "detail": "HTTP 200, SSR Shell (24756 bytes) + Client Contract Binding Verified"
+      "detail": "HTTP 200, SSR Shell (24751 bytes) + Client Contract Binding Verified"
     },
     {
       "check_num": 14,
       "category": "CODE-CONTRACT",
       "name": "14. SHAP Display Additivity & Raw Margin Reconciliation",
       "passed": true,
-      "detail": "Display Additivity: +1.494 + (-0.041) = +1.453 -> Margin +1.371; Raw Softmax P(HIGH)=66.50%"
+      "detail": "Uniform Display Additivity: +1.495 + (-0.042) = +1.453 -> Margin +1.371 (comp_sum=+1.494); Total Raw Margin=+1.371"
     },
     {
       "check_num": 15,
       "category": "SCHEMA & PROFILE",
       "name": "15. FHIR R4 Schema, Reference Graph & Preliminary Status",
       "passed": true,
-      "detail": "RefsValid=True, ReportStatus=preliminary, DualHypotheses=True, Value='Primary Finding: Burn, Affected Area: UNAVAILABLE_WITHHELD (N/A, not zero-measured)'"
+      "detail": "RefsValid=True, ReportStatus=preliminary, VisionComponents=3, Value='Primary Finding: Burn, Affected Area: UNAVAILABLE_WITHHELD (N/A, not zero-measured)'"
     },
     {
       "check_num": 16,
@@ -131,7 +131,7 @@
       "category": "CODE-CONTRACT",
       "name": "17. Evidence-Consistency Heuristic Formula Verification",
       "passed": true,
-      "detail": "Score=75.0/100 (Partially Consistent), Conflicts=['Segmentation Warning: No reliable segmentation mask was available for area calculation.', 'Data Notice: Assessment uses synthetic or demonstration data.']"
+      "detail": "Score=75.0/100 (Partially Consistent), FormulaExpected=75.0, Conflicts=['Segmentation Warning: No reliable segmentation mask was available for area calculation.', 'Data Notice: Assessment uses synthetic or demonstration data.']"
     },
     {
       "check_num": 18,

@@ -1,0 +1,93 @@
+{
+  "title": "Controlled Modality-Ablation Experiment on 19 Identical Test Cases",
+  "timestamp_utc": "2026-11-02T10:20:17.585431+00:00",
+  "methodology": "Held all 19 complete-modality test cases constant. Systematically zeroed out modality features according to Option A missingness rules and measured the resulting accuracy drop on identical patient records.",
+  "findings_summary": "On identical cases, removing Questionnaire features causes a 57.89 percentage point drop in XGBoost accuracy (100% -> 42.11%), and removing Sensor features causes a 47.37 percentage point drop (100% -> 52.63%). Removing Vision features causes 0% drop on this subgroup. This isolates the direct effect of missing modalities under partial observability.",
+  "scientific_qualification": "While this controlled ablation proves that missing physiological modalities directly degrade model performance on identical inputs, the 100% baseline reflects algorithmic learning of the synthetic rule generator. It does not establish real-world clinical infallibility.",
+  "conditions": [
+    {
+      "condition": "Baseline (All 3 Modalities Observed)",
+      "description": "Vision, clinical survey, and wearable sensor telemetry fully present.",
+      "sample_count": 19,
+      "xgboost_accuracy": 1.0,
+      "xgboost_accuracy_pct": "100.00%",
+      "xgboost_correct": "19 / 19",
+      "vqc_accuracy": 0.6316,
+      "vqc_accuracy_pct": "63.16%",
+      "vqc_correct": "12 / 19",
+      "xgboost_drop_percentage_points": 0.0
+    },
+    {
+      "condition": "Ablate Vision (Survey + Sensor Present)",
+      "description": "Simulates camera failure or wound image withholding while survey and sensor vitals are intact.",
+      "sample_count": 19,
+      "xgboost_accuracy": 1.0,
+      "xgboost_accuracy_pct": "100.00%",
+      "xgboost_correct": "19 / 19",
+      "vqc_accuracy": 0.6316,
+      "vqc_accuracy_pct": "63.16%",
+      "vqc_correct": "12 / 19",
+      "xgboost_drop_percentage_points": 0.0
+    },
+    {
+      "condition": "Ablate Questionnaire (Vision + Sensor Present)",
+      "description": "Simulates unresponsive/unconscious patient unable to provide pain or mechanism surveys.",
+      "sample_count": 19,
+      "xgboost_accuracy": 0.4211,
+      "xgboost_accuracy_pct": "42.11%",
+      "xgboost_correct": "8 / 19",
+      "vqc_accuracy": 0.4737,
+      "vqc_accuracy_pct": "47.37%",
+      "vqc_correct": "9 / 19",
+      "xgboost_drop_percentage_points": 57.89
+    },
+    {
+      "condition": "Ablate Sensor (Vision + Survey Present)",
+      "description": "Simulates patient presenting without a connected smartphone accelerometer or telemetry.",
+      "sample_count": 19,
+      "xgboost_accuracy": 0.5263,
+      "xgboost_accuracy_pct": "52.63%",
+      "xgboost_correct": "10 / 19",
+      "vqc_accuracy": 0.5789,
+      "vqc_accuracy_pct": "57.89%",
+      "vqc_correct": "11 / 19",
+      "xgboost_drop_percentage_points": 47.37
+    },
+    {
+      "condition": "Vision-Only (Survey and Sensor Ablated)",
+      "description": "Only visual photograph and wound bounding boxes available.",
+      "sample_count": 19,
+      "xgboost_accuracy": 0.6316,
+      "xgboost_accuracy_pct": "63.16%",
+      "xgboost_correct": "12 / 19",
+      "vqc_accuracy": 0.6316,
+      "vqc_accuracy_pct": "63.16%",
+      "vqc_correct": "12 / 19",
+      "xgboost_drop_percentage_points": 36.84
+    },
+    {
+      "condition": "Questionnaire-Only (Vision and Sensor Ablated)",
+      "description": "Only patient subjective symptom report available.",
+      "sample_count": 19,
+      "xgboost_accuracy": 0.5789,
+      "xgboost_accuracy_pct": "57.89%",
+      "xgboost_correct": "11 / 19",
+      "vqc_accuracy": 0.5789,
+      "vqc_accuracy_pct": "57.89%",
+      "vqc_correct": "11 / 19",
+      "xgboost_drop_percentage_points": 42.11
+    },
+    {
+      "condition": "Sensor-Only (Vision and Survey Ablated)",
+      "description": "Only kinetic impact and wearable telemetry available.",
+      "sample_count": 19,
+      "xgboost_accuracy": 0.4737,
+      "xgboost_accuracy_pct": "47.37%",
+      "xgboost_correct": "9 / 19",
+      "vqc_accuracy": 0.6316,
+      "vqc_accuracy_pct": "63.16%",
+      "vqc_correct": "12 / 19",
+      "xgboost_drop_percentage_points": 52.63
+    }
+  ]
+}

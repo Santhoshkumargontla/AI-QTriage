@@ -1,0 +1,180 @@
+{
+  "comparison_title": "Fair Multi-Model Evaluation: Classical vs. Quantum Circuit Simulation",
+  "evaluation_timestamp_utc": "2026-11-02T08:59:05.352687+00:00",
+  "evaluation_protocol": {
+    "dataset": "Synthetic multimodal fusion dataset (200 records)",
+    "train_samples": 140,
+    "val_samples": 30,
+    "test_samples": 30,
+    "split_seed": 42,
+    "input_features": 23,
+    "target_classes": [
+      "LOW (0)",
+      "MODERATE (1)",
+      "HIGH (2)"
+    ],
+    "class_balance_test": [
+      10,
+      17,
+      3
+    ]
+  },
+  "models": {
+    "xgboost_primary": {
+      "model_name": "XGBoost (Ensemble)",
+      "correct_predictions": "25 / 30",
+      "accuracy": 0.833333,
+      "macro_f1": 0.78502,
+      "mcc": 0.702692,
+      "macro_precision": 0.822222,
+      "macro_recall": 0.769281,
+      "per_class_precision": [
+        1.0,
+        0.8,
+        0.6667
+      ],
+      "per_class_recall": [
+        0.7,
+        0.9412,
+        0.6667
+      ],
+      "per_class_f1": [
+        0.8235,
+        0.8649,
+        0.6667
+      ],
+      "per_class_support": [
+        10,
+        17,
+        3
+      ],
+      "brier_score": 0.290138,
+      "ece": 0.176072,
+      "confusion_matrix": [
+        [
+          7,
+          3,
+          0
+        ],
+        [
+          0,
+          16,
+          1
+        ],
+        [
+          0,
+          1,
+          2
+        ]
+      ]
+    },
+    "logistic_regression_baseline": {
+      "model_name": "Logistic Regression (Linear Baseline)",
+      "correct_predictions": "21 / 30",
+      "accuracy": 0.7,
+      "macro_f1": 0.583972,
+      "mcc": 0.45053,
+      "macro_precision": 0.722222,
+      "macro_recall": 0.55817,
+      "per_class_precision": [
+        1.0,
+        0.6667,
+        0.5
+      ],
+      "per_class_recall": [
+        0.4,
+        0.9412,
+        0.3333
+      ],
+      "per_class_f1": [
+        0.5714,
+        0.7805,
+        0.4
+      ],
+      "per_class_support": [
+        10,
+        17,
+        3
+      ],
+      "brier_score": 0.392978,
+      "ece": 0.051856,
+      "confusion_matrix": [
+        [
+          4,
+          6,
+          0
+        ],
+        [
+          0,
+          16,
+          1
+        ],
+        [
+          0,
+          2,
+          1
+        ]
+      ]
+    },
+    "vqc_experimental": {
+      "model_name": "4-Qubit VQC (PennyLane default.qubit)",
+      "correct_predictions": "17 / 30",
+      "accuracy": 0.566667,
+      "macro_f1": 0.421447,
+      "mcc": 0.127547,
+      "macro_precision": 0.525641,
+      "macro_recall": 0.438562,
+      "per_class_precision": [
+        0.5,
+        0.5769,
+        0.5
+      ],
+      "per_class_recall": [
+        0.1,
+        0.8824,
+        0.3333
+      ],
+      "per_class_f1": [
+        0.1667,
+        0.6977,
+        0.4
+      ],
+      "per_class_support": [
+        10,
+        17,
+        3
+      ],
+      "brier_score": 0.561805,
+      "ece": 0.145105,
+      "confusion_matrix": [
+        [
+          1,
+          9,
+          0
+        ],
+        [
+          1,
+          15,
+          1
+        ],
+        [
+          0,
+          2,
+          1
+        ]
+      ]
+    }
+  },
+  "runtime_latency": {
+    "logistic_regression_mean_ms": 0.15,
+    "xgboost_mean_ms": 2.96,
+    "vqc_mean_ms": 7.64,
+    "note": "Measured on commodity 16-thread CPU. VQC evaluated using PennyLane default.qubit state-vector simulator."
+  },
+  "scientific_conclusions": {
+    "quantum_advantage_demonstrated": false,
+    "predictive_superiority": "XGBoost (83.33% accuracy, 0.7850 Macro-F1) > Logistic Regression (70.00% accuracy, 0.5840 Macro-F1) > 4-Qubit VQC (56.67% accuracy, 0.4214 Macro-F1)",
+    "computational_efficiency": "Logistic Regression (0.15 ms) > XGBoost (2.96 ms) > 4-Qubit VQC (7.64 ms)",
+    "architectural_decision": "XGBoost is designated as the primary decision model. The VQC module is strictly maintained as an exploratory research component and is isolated from automated triage and clinical workflows."
+  }
+}

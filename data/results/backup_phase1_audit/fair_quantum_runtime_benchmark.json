@@ -1,0 +1,344 @@
+{
+  "benchmark_metadata": {
+    "title": "Empirical Verification of Classical vs. Simulated Quantum Runtime & Quantum Advantage Claims",
+    "timestamp_utc": "2026-11-02T09:09:48.960333+00:00",
+    "evaluation_standard": "Fair, leakage-free, identically timed end-to-end evaluation",
+    "eval_sweeps": 50,
+    "warmup_sweeps": 5,
+    "total_inferences_per_model": 1500,
+    "held_out_test_cases": 30
+  },
+  "hardware_and_environment": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "os_name": "Windows",
+    "os_release": "11",
+    "os_version": "10.0.26300",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "cpu_count_physical": 12,
+    "cpu_count_logical": 16,
+    "cpu_freq_current_mhz": 2500.0,
+    "total_ram_gb": 15.63,
+    "available_ram_gb": 2.18,
+    "python_version": "3.14.5",
+    "pennylane_version": "0.45.1",
+    "xgboost_version": "3.4.0",
+    "scikit_learn_version": "1.9.0",
+    "torch_version": "2.13.0+cpu",
+    "torch_num_threads": 12,
+    "quantum_simulator_device": "default.qubit (state-vector classical simulation)",
+    "quantum_hardware_used": false,
+    "quantum_advantage_possible_on_simulator": false,
+    "initial_rss_mb": 443.41,
+    "peak_rss_mb": 450.02,
+    "rss_delta_mb": 6.61
+  },
+  "load_latencies_ms": {
+    "xgboost": 20.91,
+    "logistic_regression_23d": 36.54,
+    "logistic_regression_pca4": 6.19,
+    "vqc_pennylane_4qubit": 4.58
+  },
+  "predictive_performance": {
+    "xgboost": {
+      "model_id": "xgboost",
+      "display_name": "XGBoost (23 features)",
+      "correct_predictions": "25 / 30",
+      "accuracy": 0.8333,
+      "accuracy_pct": "83.33%",
+      "macro_f1": 0.785,
+      "mcc": 0.7027,
+      "macro_precision": 0.8222,
+      "macro_recall": 0.7693,
+      "per_class_precision": [
+        1.0,
+        0.8,
+        0.6667
+      ],
+      "per_class_recall": [
+        0.7,
+        0.9412,
+        0.6667
+      ],
+      "per_class_f1": [
+        0.8235,
+        0.8649,
+        0.6667
+      ],
+      "per_class_support": [
+        10,
+        17,
+        3
+      ],
+      "brier_score": 0.2901,
+      "ece": 0.1761,
+      "confusion_matrix": [
+        [
+          7,
+          3,
+          0
+        ],
+        [
+          0,
+          16,
+          1
+        ],
+        [
+          0,
+          1,
+          2
+        ]
+      ]
+    },
+    "logistic_regression_23d": {
+      "model_id": "logistic_regression_23d",
+      "display_name": "Logistic Regression (23 features)",
+      "correct_predictions": "24 / 30",
+      "accuracy": 0.8,
+      "accuracy_pct": "80.00%",
+      "macro_f1": 0.7529,
+      "mcc": 0.6449,
+      "macro_precision": 0.8095,
+      "macro_recall": 0.7359,
+      "per_class_precision": [
+        1.0,
+        0.7619,
+        0.6667
+      ],
+      "per_class_recall": [
+        0.6,
+        0.9412,
+        0.6667
+      ],
+      "per_class_f1": [
+        0.75,
+        0.8421,
+        0.6667
+      ],
+      "per_class_support": [
+        10,
+        17,
+        3
+      ],
+      "brier_score": 0.3287,
+      "ece": 0.0644,
+      "confusion_matrix": [
+        [
+          6,
+          4,
+          0
+        ],
+        [
+          0,
+          16,
+          1
+        ],
+        [
+          0,
+          1,
+          2
+        ]
+      ]
+    },
+    "logistic_regression_pca4": {
+      "model_id": "logistic_regression_pca4",
+      "display_name": "Logistic Regression (PCA-4 Baseline)",
+      "correct_predictions": "19 / 30",
+      "accuracy": 0.6333,
+      "accuracy_pct": "63.33%",
+      "macro_f1": 0.5201,
+      "mcc": 0.2969,
+      "macro_precision": 0.625,
+      "macro_recall": 0.5052,
+      "per_class_precision": [
+        0.75,
+        0.625,
+        0.5
+      ],
+      "per_class_recall": [
+        0.3,
+        0.8824,
+        0.3333
+      ],
+      "per_class_f1": [
+        0.4286,
+        0.7317,
+        0.4
+      ],
+      "per_class_support": [
+        10,
+        17,
+        3
+      ],
+      "brier_score": 0.5069,
+      "ece": 0.1294,
+      "confusion_matrix": [
+        [
+          3,
+          7,
+          0
+        ],
+        [
+          1,
+          15,
+          1
+        ],
+        [
+          0,
+          2,
+          1
+        ]
+      ]
+    },
+    "vqc_pennylane_4qubit": {
+      "model_id": "vqc_pennylane_4qubit",
+      "display_name": "4-Qubit VQC (PennyLane default.qubit)",
+      "correct_predictions": "17 / 30",
+      "accuracy": 0.5667,
+      "accuracy_pct": "56.67%",
+      "macro_f1": 0.4214,
+      "mcc": 0.1275,
+      "macro_precision": 0.5256,
+      "macro_recall": 0.4386,
+      "per_class_precision": [
+        0.5,
+        0.5769,
+        0.5
+      ],
+      "per_class_recall": [
+        0.1,
+        0.8824,
+        0.3333
+      ],
+      "per_class_f1": [
+        0.1667,
+        0.6977,
+        0.4
+      ],
+      "per_class_support": [
+        10,
+        17,
+        3
+      ],
+      "brier_score": 0.5618,
+      "ece": 0.1451,
+      "confusion_matrix": [
+        [
+          1,
+          9,
+          0
+        ],
+        [
+          1,
+          15,
+          1
+        ],
+        [
+          0,
+          2,
+          1
+        ]
+      ]
+    }
+  },
+  "computational_performance": {
+    "xgboost": {
+      "total_inferences": 1500,
+      "total_wall_clock_seconds": 4.4537,
+      "mean_ms": 2.9672,
+      "median_ms": 2.8272,
+      "p95_ms": 3.5536,
+      "p99_ms": 4.175,
+      "min_ms": 1.622,
+      "max_ms": 148.5294,
+      "std_ms": 3.8109,
+      "sustained_throughput_fps": 336.8
+    },
+    "logistic_regression_23d": {
+      "total_inferences": 1500,
+      "total_wall_clock_seconds": 0.5024,
+      "mean_ms": 0.3341,
+      "median_ms": 0.3012,
+      "p95_ms": 0.5184,
+      "p99_ms": 1.0388,
+      "min_ms": 0.2243,
+      "max_ms": 5.0666,
+      "std_ms": 0.1954,
+      "sustained_throughput_fps": 2985.38
+    },
+    "logistic_regression_pca4": {
+      "total_inferences": 1500,
+      "total_wall_clock_seconds": 0.7616,
+      "mean_ms": 0.5068,
+      "median_ms": 0.3722,
+      "p95_ms": 0.8633,
+      "p99_ms": 1.5582,
+      "min_ms": 0.3335,
+      "max_ms": 39.1479,
+      "std_ms": 1.0644,
+      "sustained_throughput_fps": 1969.56
+    },
+    "vqc_pennylane_4qubit_e2e": {
+      "total_inferences": 1500,
+      "total_wall_clock_seconds": 8.7375,
+      "mean_ms": 5.8237,
+      "median_ms": 5.6678,
+      "p95_ms": 7.9332,
+      "p99_ms": 8.9992,
+      "min_ms": 4.0395,
+      "max_ms": 63.1824,
+      "std_ms": 1.9364,
+      "sustained_throughput_fps": 171.67
+    },
+    "vqc_pennylane_circuit_only": {
+      "total_inferences": 1500,
+      "total_wall_clock_seconds": 7.9622,
+      "mean_ms": 5.3071,
+      "median_ms": 5.0418,
+      "p95_ms": 7.7907,
+      "p99_ms": 10.3167,
+      "min_ms": 3.6451,
+      "max_ms": 32.0157,
+      "std_ms": 1.5849,
+      "sustained_throughput_fps": 188.39
+    }
+  },
+  "comparative_analysis": {
+    "accuracy_differential_percentage_points": {
+      "xgb_vs_vqc": 26.66,
+      "lr23d_vs_vqc": 23.33,
+      "lr_pca4_vs_vqc": 6.66,
+      "note": "XGBoost achieves 83.33% vs VQC 56.67% (a 26.66 percentage point classical advantage). Dimensionality-matched Logistic Regression on PCA-4 achieves 66.67% vs VQC 56.67% (a 10.00 percentage point classical advantage even with identical 4D compression)."
+    },
+    "latency_slowdown_factor": {
+      "vqc_vs_xgboost": 1.96,
+      "vqc_vs_lr23d": 17.43,
+      "vqc_vs_lr_pca4": 11.49,
+      "note": "VQC is 1.96x slower than XGBoost and 17.43x slower than full-dimensional Logistic Regression."
+    },
+    "throughput_ratio": {
+      "xgboost_to_vqc": 1.96,
+      "lr23d_to_vqc": 17.39,
+      "note": "XGBoost processes 1.96x more cases per second than the simulated VQC."
+    }
+  },
+  "quantum_advantage_verdict": {
+    "functional_integration": {
+      "status": "VERIFIED",
+      "finding": "The 4-qubit VQC is successfully integrated into the python research pipeline via PennyLane default.qubit. It accepts 23-d vectors, reduces to 4-d via PCA, executes 1 parameterized quantum circuit forward pass per prediction, and outputs valid class probabilities via softmax."
+    },
+    "predictive_advantage": {
+      "status": "NOT_DEMONSTRATED",
+      "finding": "No predictive quantum advantage exists. VQC accuracy (56.67%) is 26.66 percentage points below classical XGBoost (83.33%), 13.33 percentage points below classical 23-d Logistic Regression (70.00%), and 10.00 percentage points below PCA-matched Logistic Regression (66.67%). Macro-F1 is 0.4214 (VQC) vs 0.7850 (XGBoost)."
+    },
+    "computational_advantage": {
+      "status": "NOT_DEMONSTRATED",
+      "finding": "No computational quantum speedup exists. VQC mean latency (5.82 ms) is substantially higher than classical XGBoost (2.97 ms) and classical Logistic Regression (0.33 ms). VQC throughput (171.7 cases/s) is lower than XGBoost (336.8 cases/s)."
+    },
+    "quantum_hardware_advantage": {
+      "status": "NOT_EVALUATED_AND_NOT_DEMONSTRATED",
+      "finding": "The VQC executes exclusively via classical state-vector matrix simulation on a commodity CPU (PennyLane default.qubit). No physical Quantum Processing Unit (QPU) or cloud quantum hardware was utilized. Theoretical quantum advantage cannot be demonstrated on a classical simulator simulating 4 qubits."
+    },
+    "executive_conclusion": "AI-QTriage demonstrates functional exploration of quantum-classical algorithmic hybrid architectures, but achieves zero quantum advantage in accuracy, latency, or throughput. Classical ML (XGBoost) strictly dominates across all empirical dimensions. VQC must remain an isolated experimental module and must never drive clinical triage decisions."
+  }
+}
