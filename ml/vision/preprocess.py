@@ -2,8 +2,6 @@ import cv2
 import numpy as np
 from PIL import Image
 import os
-import albumentations as A
-from albumentations.pytorch import ToTensorV2
 
 class ImageQualityError(ValueError):
     """Raised when an image fails quality checking for research analysis."""
@@ -177,6 +175,9 @@ def preprocess_image_for_inference(image_path: str, target_size: tuple = (224, 2
         target_size = (target_size, target_size)
 
     padded_rgb, metadata = letterbox_image(img_rgb, target_size=target_size)
+
+    import albumentations as A
+    from albumentations.pytorch import ToTensorV2
 
     transform = A.Compose([
         A.Normalize(mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225)),

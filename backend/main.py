@@ -1372,15 +1372,66 @@ def _comparison_api_payload(cmp: dict) -> dict:
 def require_model_artifacts():
     """Fail closed when production/research artifacts are missing. Never auto-train random models."""
     from ml.models.canonical_paths import YOLO_CANONICAL, EFFNET_CANONICAL, UNET_CANONICAL, XGB_CANONICAL, exists
-    missing = []
-    for rel in (XGB_CANONICAL, YOLO_CANONICAL, EFFNET_CANONICAL, UNET_CANONICAL):
-        if not exists(rel):
-            missing.append(rel)
+    vision_remote = bool(os.environ.get("VISION_SERVICE_URL", "").strip())
+    required = (XGB_CANONICAL,) if vision_remote else (XGB_CANONICAL, YOLO_CANONICAL, EFFNET_CANONICAL, UNET_CANONICAL)
+    missing = [rel for rel in required if not exists(rel)]
     if missing:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="MODEL_ARTIFACT_MISSING: " + ", ".join(missing)
         )
+
+
+def _run_remote_vision_pipeline(vision_service_url: str, img_ref: str, case_id: str) -> dict:
+    """Delegate vision inference to dedicated Vision Microservice over HTTP (with 90s cold-start timeout)."""
+    import base64
+    import httpx
+
+    endpoint = f"{vision_service_url.rstrip('/')}/predict/vision"
+    with open(img_ref, "rb") as img_fh:
+        resp = httpx.post(
+            endpoint,
+            files={"file": (os.path.basename(img_ref), img_fh, "application/octet-stream")},
+            data={"case_id": case_id},
+            timeout=90.0,
+        )
+    resp.raise_for_status()
+    payload = resp.json()
+    vision_results = dict(payload.get("vision_results") or {})
+
+    image_filename = os.path.basename(img_ref)
+    vision_results["image_url"] = f"/uploads/{image_filename}"
+
+    mask_filename = f"{case_id}_mask.png"
+    mask_path = os.path.join(UPLOAD_DIR, mask_filename)
+    mask_b64 = payload.get("mask_png_b64")
+    if mask_b64:
+        with open(mask_path, "wb") as mf:
+            mf.write(base64.b64decode(mask_b64))
+        vision_results["mask_path"] = mask_path
+        vision_results["mask_url"] = f"/uploads/{mask_filename}"
+    else:
+        vision_results["mask_path"] = None
+        vision_results["mask_url"] = None
+
+    overlay_filename = f"{case_id}_overlay.jpg"
+    overlay_disk = os.path.join(UPLOAD_DIR, overlay_filename)
+    overlay_b64 = payload.get("overlay_jpg_b64")
+    if overlay_b64 and vision_results.get("gradcam_overlay_generated"):
+        with open(overlay_disk, "wb") as of:
+            of.write(base64.b64decode(overlay_b64))
+        vision_results["overlay_path"] = overlay_disk
+        vision_results["overlay_url"] = f"/uploads/{overlay_filename}"
+    else:
+        vision_results["overlay_path"] = None
+        vision_results["overlay_url"] = None
+        if os.path.exists(overlay_disk):
+            try:
+                os.remove(overlay_disk)
+            except OSError:
+                pass
+
+    return vision_results
 
 
 def _classifier_yolo_coverage(parsed: dict, yolo_names) -> str:
@@ -1525,250 +1576,254 @@ def analyze_case(case_id: str):
     vision_results = {}
     if img_ref and os.path.exists(img_ref):
         try:
-            # Run actual image pipeline!
-            from ml.vision.preprocess import preprocess_image_for_inference
-            from ml.vision.unet_wrapper import interpret_segmentation
-            from ml.vision.efficientnet_wrapper import interpret_prediction
-            
-            yolo_det = _get_yolo_detector()
-            unet_seg = _get_unet_segmenter()
-            effnet_clf = _get_effnet_classifier()
-            yolo_class_names = list(yolo_det.class_list) if yolo_det.class_list else []
-
-            if yolo_det.model is None or yolo_det.status == "MODEL_ARTIFACT_MISSING":
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail=f"MODEL_ARTIFACT_MISSING: {yolo_det.model_path}"
-                )
-            import cv2 as _cv2_orig
-            img_bgr_test = _cv2_orig.imread(img_ref)
-            if img_bgr_test is not None and (img_bgr_test.shape[0] > 640 or img_bgr_test.shape[1] > 640):
-                detections = yolo_det.detect_sahi(img_ref)
+            vision_service_url = os.environ.get("VISION_SERVICE_URL", "").strip().rstrip("/")
+            if vision_service_url:
+                vision_results = _run_remote_vision_pipeline(vision_service_url, img_ref, case_id)
             else:
-                detections = yolo_det.detect(img_ref)
-
+                # Run actual image pipeline locally
+                from ml.vision.preprocess import preprocess_image_for_inference
+                from ml.vision.unet_wrapper import interpret_segmentation
+                from ml.vision.efficientnet_wrapper import interpret_prediction
                 
-            if detections:
-                best_det = max(detections, key=lambda d: float(d["confidence"]))
-                finding_class = best_det["finding"]
-                confidence = best_det["confidence"]
-                bbox = best_det["bounding_box"]
+                yolo_det = _get_yolo_detector()
+                unet_seg = _get_unet_segmenter()
+                effnet_clf = _get_effnet_classifier()
+                yolo_class_names = list(yolo_det.class_list) if yolo_det.class_list else []
 
-                # Read original image for Grad-CAM (preserve original dimensions)
+                if yolo_det.model is None or yolo_det.status == "MODEL_ARTIFACT_MISSING":
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail=f"MODEL_ARTIFACT_MISSING: {yolo_det.model_path}"
+                    )
                 import cv2 as _cv2_orig
-                img_bgr_orig = _cv2_orig.imread(img_ref)
-                img_rgb_orig = _cv2_orig.cvtColor(img_bgr_orig, _cv2_orig.COLOR_BGR2RGB)
-                orig_h_real, orig_w_real = img_rgb_orig.shape[:2]
-
-                # Letterbox metadata is retained for the API contract; U-Net uses original pixels.
-                _, _, meta = preprocess_image_for_inference(img_ref)
-                
-                bbox_orig = bbox
-
-                # Segment the original photograph ROI. Do not run U-Net on the
-                # letterboxed 224 tensor — that would map a padded-space mask
-                # into original-image coordinates.
-                try:
-                    mask, pixel_count, affected_ratio, debug_info = unet_seg.segment(img_rgb_orig, bbox_orig)
-                    parsed_seg = interpret_segmentation(mask, pixel_count, affected_ratio, debug_info)
-                except Exception as _unet_err:
-                    print(f"U-Net segmentation failed: {_unet_err}")
-                    mask, pixel_count, affected_ratio = None, 0, None
-                    debug_info = {"error": str(_unet_err)}
-                    parsed_seg = {"status": "UNAVAILABLE", "display_message": f"Segmentation unavailable ({_unet_err})", "is_reliable": False}
-                
-                # Crop ROI from original image for classification
-                x1o, y1o, x2o, y2o = [int(v) for v in bbox_orig]
-                x1o = max(0, x1o); y1o = max(0, y1o)
-                x2o = min(orig_w_real, x2o); y2o = min(orig_h_real, y2o)
-                roi = img_rgb_orig[y1o:y2o, x1o:x2o] if (y2o > y1o and x2o > x1o) else img_rgb_orig
-                
-                # Classify using ROI — withhold confident injury labels on invalid input
-                probs = effnet_clf.predict(roi)
-                parsed = interpret_prediction(probs)
-
-                cam = _gradcam_payload(effnet_clf, img_rgb_orig, parsed, case_id, orig_w_real, orig_h_real)
-                
-                import cv2
-                image_filename = os.path.basename(img_ref) 
-                mask_filename = f"{case_id}_mask.png"
-                mask_path = os.path.join(UPLOAD_DIR, mask_filename)
-                full_mask = _compose_full_image_mask(mask, orig_h_real, orig_w_real, bbox_orig)
-                cv2.imwrite(mask_path, full_mask * 255)
-                
-                YOLO_SUPPORTED_D = set(yolo_class_names)
-                yolo_info_live = yolo_det.get_info()
-                seg_is_reliable = parsed_seg["is_reliable"]
-                vision_results = {
-                    # YOLO canonical fields — confirmed detection
-                    "yolo_finding": finding_class.capitalize(),
-                    "yolo_finding_detected": True,
-                    "yolo_supported_classes": sorted(list(YOLO_SUPPORTED_D)),
-                    "yolo_validated_classes": yolo_info_live.get("validated_classes") or [],
-                    "yolo_unsupported_classes": yolo_info_live.get("unsupported_classes") or [],
-                    "yolo_class_support": yolo_info_live.get("class_support") or {},
-                    "yolo_class_support_status": yolo_det.class_status(finding_class),
-                    "yolo_promotion_status": yolo_info_live.get("promotion_status"),
-                    "yolo_dataset_provenance": yolo_info_live.get("dataset_provenance"),
-                    "yolo_confidence": confidence,
-                    "yolo_bounding_box": bbox_orig,
-                    "all_detections": detections,
-
-                    # EfficientNet classifier result (separate from YOLO detection)
-                    "classifier_finding": parsed["winner"] or parsed.get("abstention_class"),
-                    "classifier_probability": parsed["max_prob"],
-                    "classifier_status": parsed["status"],
-                    "classifier_model_status": _effnet_training_status(),
-                    "classifier_reason": parsed["reason"],
-                    "classifier_is_confident": parsed["is_confident"],
-                    "classifier_is_injury_finding": parsed.get("is_injury_finding", parsed["is_confident"]),
-                    "classifier_abstention_class": parsed.get("abstention_class"),
-                    "classifier_category_type": "research_classifier",
-                    "classifier_yolo_coverage": _classifier_yolo_coverage(parsed, yolo_class_names),
-                    "segmentation_model_status": _unet_training_status(),
-
-                    # Legacy fields for backward compat
-                    "finding": finding_class.capitalize(),
-                    "finding_detected": True,
-                    "confidence": confidence,
-                    "bounding_box": bbox_orig,
-                    "bounding_box_model": bbox_orig,
-                    "affected_ratio": affected_ratio if seg_is_reliable else None,
-                    "affected_area_ratio": affected_ratio if seg_is_reliable else None,
-                    "segmentation_available": seg_is_reliable,
-                    "segmentation_reliable": seg_is_reliable,
-                    "segmentation_reason": parsed_seg["display_message"] or "No reliable segmentation mask available.",
-                    "classification": parsed["class_probs"],
-                    **cam,
-                    "mask_path": mask_path,
-                    "mask_url": f"/uploads/{mask_filename}",
-                    "image_url": f"/uploads/{image_filename}",
-                    "original_width": orig_w_real,
-                    "original_height": orig_h_real,
-                    "preprocessing_meta": meta,
-                    "segmentation_debug": debug_info,
-                    "segmentation_status": parsed_seg["status"],
-                    "segmentation_message": parsed_seg["display_message"],
-                    "segmentation_trust": parsed_seg["status"],
-                    "model_version": best_det.get("model_version", "v1.0.0"),
-                    "model_status": best_det.get("model_status", "UNKNOWN"),
-                    "model_path": best_det.get("model_path", "")
-                }
-            else:
-                # YOLO found nothing — do NOT create a fallback bounding box
-                # Read original image
-                import cv2 as _cv2_orig2
-                img_bgr_orig2 = _cv2_orig2.imread(img_ref)
-                img_rgb_orig2 = _cv2_orig2.cvtColor(img_bgr_orig2, _cv2_orig2.COLOR_BGR2RGB)
-                orig_h_real2, orig_w_real2 = img_rgb_orig2.shape[:2]
-
-                tensor, img_rgb, meta = preprocess_image_for_inference(img_ref)
-                probs = effnet_clf.predict(img_rgb)
-                parsed = interpret_prediction(probs)
-                effnet_is_confident = parsed["is_confident"]
-                effnet_max_prob = parsed["max_prob"]
-                winning_class = parsed["winner"]
-                winning_prob = parsed["max_prob"]
-                is_low_confidence = parsed["low_confidence"]
-                confidence_status_name = "Confident" if effnet_is_confident else "Withheld"
-                clean_probs = parsed["class_probs"]
-
-                YOLO_SUPPORTED = set(yolo_class_names)
-                classifier_class_lower = (winning_class or "").lower()
-                if not effnet_is_confident or not winning_class:
-                    yolo_coverage = "NOT APPLICABLE — classifier output withheld"
-                elif classifier_class_lower in YOLO_SUPPORTED:
-                    yolo_coverage = "AVAILABLE"
+                img_bgr_test = _cv2_orig.imread(img_ref)
+                if img_bgr_test is not None and (img_bgr_test.shape[0] > 640 or img_bgr_test.shape[1] > 640):
+                    detections = yolo_det.detect_sahi(img_ref)
                 else:
-                    yolo_coverage = "NOT AVAILABLE"
+                    detections = yolo_det.detect(img_ref)
 
-                # Segment the original photograph (not the letterboxed 224 tensor)
-                try:
-                    mask, pixel_count, affected_ratio, debug_info = unet_seg.segment(img_rgb_orig2)
-                    parsed_seg = interpret_segmentation(mask, pixel_count, affected_ratio, debug_info)
-                except Exception as _unet_err:
-                    print(f"U-Net segmentation failed: {_unet_err}")
-                    mask, pixel_count, affected_ratio = None, 0, None
-                    debug_info = {"error": str(_unet_err)}
-                    parsed_seg = {"status": "UNAVAILABLE", "display_message": f"Segmentation unavailable ({_unet_err})", "is_reliable": False}
-                seg_is_reliable = parsed_seg["is_reliable"]
+                    
+                if detections:
+                    best_det = max(detections, key=lambda d: float(d["confidence"]))
+                    finding_class = best_det["finding"]
+                    confidence = best_det["confidence"]
+                    bbox = best_det["bounding_box"]
 
-                cam = _gradcam_payload(effnet_clf, img_rgb_orig2, parsed, case_id, orig_w_real2, orig_h_real2)
+                    # Read original image for Grad-CAM (preserve original dimensions)
+                    import cv2 as _cv2_orig
+                    img_bgr_orig = _cv2_orig.imread(img_ref)
+                    img_rgb_orig = _cv2_orig.cvtColor(img_bgr_orig, _cv2_orig.COLOR_BGR2RGB)
+                    orig_h_real, orig_w_real = img_rgb_orig.shape[:2]
 
-                import cv2
-                image_filename = os.path.basename(img_ref)
-                mask_filename = f"{case_id}_mask.png"
-                mask_path = os.path.join(UPLOAD_DIR, mask_filename)
-                full_mask = _compose_full_image_mask(mask, orig_h_real2, orig_w_real2, None)
-                cv2.imwrite(mask_path, full_mask * 255)
+                    # Letterbox metadata is retained for the API contract; U-Net uses original pixels.
+                    _, _, meta = preprocess_image_for_inference(img_ref)
+                    
+                    bbox_orig = bbox
 
-                vision_results = {
-                    # YOLO canonical fields — explicitly null (YOLO detected nothing)
-                    "yolo_finding": None,
-                    "yolo_finding_detected": False,
-                    "yolo_supported_classes": sorted(list(YOLO_SUPPORTED)),
-                    "yolo_validated_classes": (yolo_det.get_info() or {}).get("validated_classes") or [],
-                    "yolo_unsupported_classes": (yolo_det.get_info() or {}).get("unsupported_classes") or [],
-                    "yolo_class_support": (yolo_det.get_info() or {}).get("class_support") or {},
-                    "yolo_class_support_status": None,
-                    "yolo_promotion_status": (yolo_det.get_info() or {}).get("promotion_status"),
-                    "yolo_dataset_provenance": (yolo_det.get_info() or {}).get("dataset_provenance"),
-                    "yolo_confidence": None,
-                    "yolo_bounding_box": None,
-                    "all_detections": [],
+                    # Segment the original photograph ROI. Do not run U-Net on the
+                    # letterboxed 224 tensor — that would map a padded-space mask
+                    # into original-image coordinates.
+                    try:
+                        mask, pixel_count, affected_ratio, debug_info = unet_seg.segment(img_rgb_orig, bbox_orig)
+                        parsed_seg = interpret_segmentation(mask, pixel_count, affected_ratio, debug_info)
+                    except Exception as _unet_err:
+                        print(f"U-Net segmentation failed: {_unet_err}")
+                        mask, pixel_count, affected_ratio = None, 0, None
+                        debug_info = {"error": str(_unet_err)}
+                        parsed_seg = {"status": "UNAVAILABLE", "display_message": f"Segmentation unavailable ({_unet_err})", "is_reliable": False}
+                    
+                    # Crop ROI from original image for classification
+                    x1o, y1o, x2o, y2o = [int(v) for v in bbox_orig]
+                    x1o = max(0, x1o); y1o = max(0, y1o)
+                    x2o = min(orig_w_real, x2o); y2o = min(orig_h_real, y2o)
+                    roi = img_rgb_orig[y1o:y2o, x1o:x2o] if (y2o > y1o and x2o > x1o) else img_rgb_orig
+                    
+                    # Classify using ROI — withhold confident injury labels on invalid input
+                    probs = effnet_clf.predict(roi)
+                    parsed = interpret_prediction(probs)
 
-                    # EfficientNet research classifier fields — labeled as classifier, NOT detector
-                    "classifier_finding": winning_class or parsed.get("abstention_class"),
-                    "classifier_probability": winning_prob if winning_class else parsed.get("max_prob"),
-                    "classifier_status": parsed["status"],
-                    "classifier_model_status": _effnet_training_status(),
-                    "classifier_reason": parsed["reason"],
-                    "classifier_category_type": "research_classifier",
-                    "classifier_yolo_coverage": yolo_coverage,
-                    "segmentation_model_status": _unet_training_status(),
-                    "classifier_low_confidence": is_low_confidence,
-                    "classifier_confidence_status": confidence_status_name,
-                    "classifier_is_confident": effnet_is_confident,
-                    "classifier_is_injury_finding": parsed.get("is_injury_finding", effnet_is_confident),
-                    "classifier_abstention_class": parsed.get("abstention_class"),
-                    "classifier_max_prob": effnet_max_prob,
+                    cam = _gradcam_payload(effnet_clf, img_rgb_orig, parsed, case_id, orig_w_real, orig_h_real)
+                    
+                    import cv2
+                    image_filename = os.path.basename(img_ref) 
+                    mask_filename = f"{case_id}_mask.png"
+                    mask_path = os.path.join(UPLOAD_DIR, mask_filename)
+                    full_mask = _compose_full_image_mask(mask, orig_h_real, orig_w_real, bbox_orig)
+                    cv2.imwrite(mask_path, full_mask * 255)
+                    
+                    YOLO_SUPPORTED_D = set(yolo_class_names)
+                    yolo_info_live = yolo_det.get_info()
+                    seg_is_reliable = parsed_seg["is_reliable"]
+                    vision_results = {
+                        # YOLO canonical fields — confirmed detection
+                        "yolo_finding": finding_class.capitalize(),
+                        "yolo_finding_detected": True,
+                        "yolo_supported_classes": sorted(list(YOLO_SUPPORTED_D)),
+                        "yolo_validated_classes": yolo_info_live.get("validated_classes") or [],
+                        "yolo_unsupported_classes": yolo_info_live.get("unsupported_classes") or [],
+                        "yolo_class_support": yolo_info_live.get("class_support") or {},
+                        "yolo_class_support_status": yolo_det.class_status(finding_class),
+                        "yolo_promotion_status": yolo_info_live.get("promotion_status"),
+                        "yolo_dataset_provenance": yolo_info_live.get("dataset_provenance"),
+                        "yolo_confidence": confidence,
+                        "yolo_bounding_box": bbox_orig,
+                        "all_detections": detections,
 
-                    # Legacy detection field stays empty on a YOLO miss.
-                    # Do not copy EfficientNet "Swelling" into `finding`.
-                    "finding": None,
-                    "raw_finding": winning_class,
-                    "finding_detected": False,
-                    "detection_message": (
-                        f"Visible finding not confidently detected by YOLO11 "
-                        f"(supported: {', '.join(sorted(YOLO_SUPPORTED))}). "
-                        + (
-                            f"Research classifier category: {winning_class}."
-                            if effnet_is_confident and winning_class
-                            else f"Research classifier output withheld ({parsed['status']}: {parsed['reason']})."
-                        )
-                    ),
-                    # Confidence/bbox remain null — no YOLO detection
-                    "confidence": None,
-                    "bounding_box": None,
-                    "affected_ratio": affected_ratio if seg_is_reliable else None,
-                    "affected_area_ratio": affected_ratio if seg_is_reliable else None,
-                    "segmentation_available": seg_is_reliable,
-                    "segmentation_reliable": seg_is_reliable,
-                    "segmentation_reason": parsed_seg["display_message"] or "No reliable segmentation mask available.",
-                    "classification": clean_probs,
-                    **cam,
-                    "mask_path": mask_path,
-                    "mask_url": f"/uploads/{mask_filename}",
-                    "image_url": f"/uploads/{image_filename}",
-                    "original_width": orig_w_real2,
-                    "original_height": orig_h_real2,
-                    "preprocessing_meta": meta,
-                    "segmentation_debug": debug_info,
-                    "segmentation_status": parsed_seg["status"],
-                    "segmentation_message": parsed_seg["display_message"],
-                    "denominator_label": "full image",
-                    "segmentation_trust": parsed_seg["status"],
-                }
+                        # EfficientNet classifier result (separate from YOLO detection)
+                        "classifier_finding": parsed["winner"] or parsed.get("abstention_class"),
+                        "classifier_probability": parsed["max_prob"],
+                        "classifier_status": parsed["status"],
+                        "classifier_model_status": _effnet_training_status(),
+                        "classifier_reason": parsed["reason"],
+                        "classifier_is_confident": parsed["is_confident"],
+                        "classifier_is_injury_finding": parsed.get("is_injury_finding", parsed["is_confident"]),
+                        "classifier_abstention_class": parsed.get("abstention_class"),
+                        "classifier_category_type": "research_classifier",
+                        "classifier_yolo_coverage": _classifier_yolo_coverage(parsed, yolo_class_names),
+                        "segmentation_model_status": _unet_training_status(),
+
+                        # Legacy fields for backward compat
+                        "finding": finding_class.capitalize(),
+                        "finding_detected": True,
+                        "confidence": confidence,
+                        "bounding_box": bbox_orig,
+                        "bounding_box_model": bbox_orig,
+                        "affected_ratio": affected_ratio if seg_is_reliable else None,
+                        "affected_area_ratio": affected_ratio if seg_is_reliable else None,
+                        "segmentation_available": seg_is_reliable,
+                        "segmentation_reliable": seg_is_reliable,
+                        "segmentation_reason": parsed_seg["display_message"] or "No reliable segmentation mask available.",
+                        "classification": parsed["class_probs"],
+                        **cam,
+                        "mask_path": mask_path,
+                        "mask_url": f"/uploads/{mask_filename}",
+                        "image_url": f"/uploads/{image_filename}",
+                        "original_width": orig_w_real,
+                        "original_height": orig_h_real,
+                        "preprocessing_meta": meta,
+                        "segmentation_debug": debug_info,
+                        "segmentation_status": parsed_seg["status"],
+                        "segmentation_message": parsed_seg["display_message"],
+                        "segmentation_trust": parsed_seg["status"],
+                        "model_version": best_det.get("model_version", "v1.0.0"),
+                        "model_status": best_det.get("model_status", "UNKNOWN"),
+                        "model_path": best_det.get("model_path", "")
+                    }
+                else:
+                    # YOLO found nothing — do NOT create a fallback bounding box
+                    # Read original image
+                    import cv2 as _cv2_orig2
+                    img_bgr_orig2 = _cv2_orig2.imread(img_ref)
+                    img_rgb_orig2 = _cv2_orig2.cvtColor(img_bgr_orig2, _cv2_orig2.COLOR_BGR2RGB)
+                    orig_h_real2, orig_w_real2 = img_rgb_orig2.shape[:2]
+
+                    tensor, img_rgb, meta = preprocess_image_for_inference(img_ref)
+                    probs = effnet_clf.predict(img_rgb)
+                    parsed = interpret_prediction(probs)
+                    effnet_is_confident = parsed["is_confident"]
+                    effnet_max_prob = parsed["max_prob"]
+                    winning_class = parsed["winner"]
+                    winning_prob = parsed["max_prob"]
+                    is_low_confidence = parsed["low_confidence"]
+                    confidence_status_name = "Confident" if effnet_is_confident else "Withheld"
+                    clean_probs = parsed["class_probs"]
+
+                    YOLO_SUPPORTED = set(yolo_class_names)
+                    classifier_class_lower = (winning_class or "").lower()
+                    if not effnet_is_confident or not winning_class:
+                        yolo_coverage = "NOT APPLICABLE — classifier output withheld"
+                    elif classifier_class_lower in YOLO_SUPPORTED:
+                        yolo_coverage = "AVAILABLE"
+                    else:
+                        yolo_coverage = "NOT AVAILABLE"
+
+                    # Segment the original photograph (not the letterboxed 224 tensor)
+                    try:
+                        mask, pixel_count, affected_ratio, debug_info = unet_seg.segment(img_rgb_orig2)
+                        parsed_seg = interpret_segmentation(mask, pixel_count, affected_ratio, debug_info)
+                    except Exception as _unet_err:
+                        print(f"U-Net segmentation failed: {_unet_err}")
+                        mask, pixel_count, affected_ratio = None, 0, None
+                        debug_info = {"error": str(_unet_err)}
+                        parsed_seg = {"status": "UNAVAILABLE", "display_message": f"Segmentation unavailable ({_unet_err})", "is_reliable": False}
+                    seg_is_reliable = parsed_seg["is_reliable"]
+
+                    cam = _gradcam_payload(effnet_clf, img_rgb_orig2, parsed, case_id, orig_w_real2, orig_h_real2)
+
+                    import cv2
+                    image_filename = os.path.basename(img_ref)
+                    mask_filename = f"{case_id}_mask.png"
+                    mask_path = os.path.join(UPLOAD_DIR, mask_filename)
+                    full_mask = _compose_full_image_mask(mask, orig_h_real2, orig_w_real2, None)
+                    cv2.imwrite(mask_path, full_mask * 255)
+
+                    vision_results = {
+                        # YOLO canonical fields — explicitly null (YOLO detected nothing)
+                        "yolo_finding": None,
+                        "yolo_finding_detected": False,
+                        "yolo_supported_classes": sorted(list(YOLO_SUPPORTED)),
+                        "yolo_validated_classes": (yolo_det.get_info() or {}).get("validated_classes") or [],
+                        "yolo_unsupported_classes": (yolo_det.get_info() or {}).get("unsupported_classes") or [],
+                        "yolo_class_support": (yolo_det.get_info() or {}).get("class_support") or {},
+                        "yolo_class_support_status": None,
+                        "yolo_promotion_status": (yolo_det.get_info() or {}).get("promotion_status"),
+                        "yolo_dataset_provenance": (yolo_det.get_info() or {}).get("dataset_provenance"),
+                        "yolo_confidence": None,
+                        "yolo_bounding_box": None,
+                        "all_detections": [],
+
+                        # EfficientNet research classifier fields — labeled as classifier, NOT detector
+                        "classifier_finding": winning_class or parsed.get("abstention_class"),
+                        "classifier_probability": winning_prob if winning_class else parsed.get("max_prob"),
+                        "classifier_status": parsed["status"],
+                        "classifier_model_status": _effnet_training_status(),
+                        "classifier_reason": parsed["reason"],
+                        "classifier_category_type": "research_classifier",
+                        "classifier_yolo_coverage": yolo_coverage,
+                        "segmentation_model_status": _unet_training_status(),
+                        "classifier_low_confidence": is_low_confidence,
+                        "classifier_confidence_status": confidence_status_name,
+                        "classifier_is_confident": effnet_is_confident,
+                        "classifier_is_injury_finding": parsed.get("is_injury_finding", effnet_is_confident),
+                        "classifier_abstention_class": parsed.get("abstention_class"),
+                        "classifier_max_prob": effnet_max_prob,
+
+                        # Legacy detection field stays empty on a YOLO miss.
+                        # Do not copy EfficientNet "Swelling" into `finding`.
+                        "finding": None,
+                        "raw_finding": winning_class,
+                        "finding_detected": False,
+                        "detection_message": (
+                            f"Visible finding not confidently detected by YOLO11 "
+                            f"(supported: {', '.join(sorted(YOLO_SUPPORTED))}). "
+                            + (
+                                f"Research classifier category: {winning_class}."
+                                if effnet_is_confident and winning_class
+                                else f"Research classifier output withheld ({parsed['status']}: {parsed['reason']})."
+                            )
+                        ),
+                        # Confidence/bbox remain null — no YOLO detection
+                        "confidence": None,
+                        "bounding_box": None,
+                        "affected_ratio": affected_ratio if seg_is_reliable else None,
+                        "affected_area_ratio": affected_ratio if seg_is_reliable else None,
+                        "segmentation_available": seg_is_reliable,
+                        "segmentation_reliable": seg_is_reliable,
+                        "segmentation_reason": parsed_seg["display_message"] or "No reliable segmentation mask available.",
+                        "classification": clean_probs,
+                        **cam,
+                        "mask_path": mask_path,
+                        "mask_url": f"/uploads/{mask_filename}",
+                        "image_url": f"/uploads/{image_filename}",
+                        "original_width": orig_w_real2,
+                        "original_height": orig_h_real2,
+                        "preprocessing_meta": meta,
+                        "segmentation_debug": debug_info,
+                        "segmentation_status": parsed_seg["status"],
+                        "segmentation_message": parsed_seg["display_message"],
+                        "denominator_label": "full image",
+                        "segmentation_trust": parsed_seg["status"],
+                    }
 
         except HTTPException:
             raise
