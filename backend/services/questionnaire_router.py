@@ -145,9 +145,16 @@ If classification is ambiguous (no class clearly dominant), still pick the most 
 
     try:
         from google import genai
-        client = genai.Client(api_key=api_key)
-        target_model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
-        candidate_models = list(dict.fromkeys([target_model, "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"]))
+        from google.genai import types
+        client = genai.Client(api_key=api_key, http_options=types.HttpOptions(api_version="v1beta"))
+        target_model = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+        candidate_models = list(dict.fromkeys([
+            target_model,
+            "gemini-3.5-flash-lite",
+            "gemini-2.5-flash-lite",
+            "gemini-3-flash-preview",
+            "gemini-flash-lite-latest",
+        ]))
         
         response = None
         for m_name in candidate_models:

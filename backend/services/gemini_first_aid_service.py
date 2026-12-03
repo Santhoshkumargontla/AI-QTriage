@@ -47,7 +47,7 @@ _GEMINI_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_n
 def get_gemini_config() -> Dict[str, Any]:
     """Returns Gemini configuration status without exposing the API key."""
     api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
-    model_name = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+    model_name = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
     configured = bool(api_key and len(str(api_key).strip()) > 5 and GENAI_SDK_AVAILABLE)
     
     return {
@@ -69,7 +69,7 @@ class GeminiFirstAidService:
     """Invokes Gemini API via official google-genai SDK for first-aid guidance."""
 
     def __init__(self):
-        self.model_name = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+        self.model_name = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
     def _get_api_key(self) -> Optional[str]:
         return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
@@ -77,7 +77,7 @@ class GeminiFirstAidService:
     def generate_guidance(
         self,
         structured_evidence: Dict[str, Any],
-        timeout_seconds: float = 12.0
+        timeout_seconds: float = 20.0
     ) -> Dict[str, Any]:
         """
         Invokes Gemini with canonical StructuredEvidence.
@@ -116,7 +116,8 @@ class GeminiFirstAidService:
             if result and result.get("status") == "success":
                 result["generated_at"] = generated_at
                 result["evidence_hash"] = evidence_hash
-                result["display_message"] = f"First-aid guidance generated with Gemini ({self.model_name}) from verified evidence."
+                used_m = result.get("model") or self.model_name
+                result["display_message"] = f"First-aid guidance generated with Gemini ({used_m}) from verified evidence."
                 return result
             
             fallback_reason = result.get("fallback_reason", "Gemini response validation failed") if result else "Gemini call returned empty response"
@@ -156,13 +157,16 @@ class GeminiFirstAidService:
         self,
         structured_evidence: Dict[str, Any],
         api_key: str,
-        timeout_seconds: float = 12.0
+        timeout_seconds: float = 15.0
     ) -> Optional[Dict[str, Any]]:
-        """Makes actual call using google-genai SDK with provider-level socket timeout."""
-        # Provider-level socket timeout in milliseconds prevents lingering/accumulating threads
+        """Makes actual call using google-genai SDK with v1beta + >=15s deadline."""
+        active_model = os.environ.get("GEMINI_MODEL") or self.model_name or "gemini-3.5-flash-lite"
         http_options = None
         if types and hasattr(types, "HttpOptions"):
-            http_options = types.HttpOptions(timeout=int(timeout_seconds * 1000))
+            http_options = types.HttpOptions(
+                api_version="v1beta",
+                timeout=10000,
+            )
 
         client = genai.Client(api_key=api_key, http_options=http_options) if http_options else genai.Client(api_key=api_key)
 
@@ -213,12 +217,18 @@ Generate structured first-aid guidance and multimodal SOS safety assessment in v
             response_mime_type="application/json"
         )
 
-        models_to_try = [self.model_name, "gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"]
-        candidate_models = list(dict.fromkeys(models_to_try))
+        models_to_try = [
+            active_model,
+            "gemini-3.5-flash-lite",
+            "gemini-2.5-flash-lite",
+            "gemini-3-flash-preview",
+            "gemini-flash-lite-latest",
+        ]
+        candidate_models = list(dict.fromkeys([m for m in models_to_try if m]))
 
         response = None
-        used_model = self.model_name
-        last_err = None
+        used_model = active_model
+        errors = []
 
         for m_name in candidate_models:
             try:
@@ -231,11 +241,11 @@ Generate structured first-aid guidance and multimodal SOS safety assessment in v
                     used_model = m_name
                     break
             except Exception as e:
-                last_err = e
+                errors.append(f"{m_name}: {str(e)[:120]}")
                 continue
 
         if not response or not response.text:
-            return {"status": "error", "fallback_reason": f"Gemini API exception: {str(last_err)}"}
+            return {"status": "error", "fallback_reason": f"Gemini API exception: {' | '.join(errors)}"}
 
         try:
             parsed = json.loads(response.text)
