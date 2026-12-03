@@ -834,8 +834,50 @@ def render_case_details(case_id: str, case_data: dict, key_prefix: str = "active
     st.markdown("---")
     st.header("Section 5: Technical Audit & Standards Exports")
     if case_data.get("counterfactual_analysis"):
-        with st.expander("Counterfactual Decision Boundary Sweeps"):
-            st.json(case_data["counterfactual_analysis"])
+        cf = case_data["counterfactual_analysis"]
+        with st.expander("Counterfactual Decision Boundary Sweeps", expanded=True):
+            st.caption(cf.get("explanation", ""))
+            base_vals = cf.get("baseline_values") or {}
+            base_preds = cf.get("baseline_predictions") or {}
+            base_df = pd.DataFrame(
+                [
+                    {
+                        "Baseline Pain Level": base_vals.get("pain_level", "N/A"),
+                        "Baseline Peak G-Force (g)": base_vals.get("peak_g_force", "N/A"),
+                        "Classical XGBoost": base_preds.get("classical_xgb") or base_vals.get("classical_xgb", "N/A"),
+                        "Experimental 4-Qubit VQC": base_preds.get("quantum_vqc") or base_vals.get("quantum_vqc", "N/A"),
+                    }
+                ]
+            )
+            st.markdown("**Baseline Reference**")
+            st.dataframe(base_df, width="stretch", hide_index=True)
+
+            cf_col1, cf_col2 = st.columns(2)
+            with cf_col1:
+                st.markdown("**Pain Sensitivity Transitions (0–10)**")
+                pain_sens = cf.get("pain_sensitivity") or {}
+                pain_rows = []
+                for row in pain_sens.get("classical_xgb_transitions") or []:
+                    pain_rows.append({"Model": "Classical XGBoost", "Pain Level": row.get("pain_level"), "New Prediction": row.get("new_prediction")})
+                for row in pain_sens.get("quantum_vqc_transitions") or []:
+                    pain_rows.append({"Model": "Experimental 4-Qubit VQC", "Pain Level": row.get("pain_level"), "New Prediction": row.get("new_prediction")})
+                if pain_rows:
+                    st.dataframe(pd.DataFrame(pain_rows), width="stretch", hide_index=True)
+                else:
+                    st.info("No category transitions triggered across the 0–10 pain sweep.")
+
+            with cf_col2:
+                st.markdown("**Peak G-Force Sensitivity Transitions (0.0g–8.0g)**")
+                g_sens = cf.get("g_force_sensitivity") or {}
+                g_rows = []
+                for row in g_sens.get("classical_xgb_transitions") or []:
+                    g_rows.append({"Model": "Classical XGBoost", "Peak G-Force (g)": row.get("peak_g_force"), "New Prediction": row.get("new_prediction")})
+                for row in g_sens.get("quantum_vqc_transitions") or []:
+                    g_rows.append({"Model": "Experimental 4-Qubit VQC", "Peak G-Force (g)": row.get("peak_g_force"), "New Prediction": row.get("new_prediction")})
+                if g_rows:
+                    st.dataframe(pd.DataFrame(g_rows), width="stretch", hide_index=True)
+                else:
+                    st.info("No category transitions triggered across the 0.0g–8.0g acceleration sweep.")
     if case_data.get("uncertainty_reasons"):
         with st.expander(f"Uncertainty Analysis ({case_data.get('uncertainty_level', 'MODERATE')})"):
             for r in case_data["uncertainty_reasons"]:

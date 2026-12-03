@@ -372,18 +372,95 @@ export function TechnicalAudit({ caseData, testRunData }: TechnicalAuditProps) {
               <p className="text-slate-300">
                 {(caseData.counterfactual_analysis.explanation || "").replace(/shifts the model's output category/gi, "changes the predicted research category")}
               </p>
+
+              {/* Baseline Table */}
+              <div className="overflow-x-auto rounded-lg border border-slate-800">
+                <table className="w-full text-left text-[11px] font-mono">
+                  <thead className="bg-slate-900 text-slate-400 uppercase border-b border-slate-800">
+                    <tr>
+                      <th className="py-2 px-3">Baseline Pain Level</th>
+                      <th className="py-2 px-3">Baseline Peak G-Force</th>
+                      <th className="py-2 px-3">Classical XGBoost</th>
+                      <th className="py-2 px-3">Experimental 4-Qubit VQC</th>
+                    </tr>
+                  </thead>
+                  <tbody className="text-slate-200 bg-slate-950/60">
+                    <tr>
+                      <td className="py-2 px-3">{caseData.counterfactual_analysis.baseline_values?.pain_level ?? "N/A"}</td>
+                      <td className="py-2 px-3">{caseData.counterfactual_analysis.baseline_values?.peak_g_force ?? "N/A"}g</td>
+                      <td className="py-2 px-3 font-bold text-emerald-400">
+                        {caseData.counterfactual_analysis.baseline_predictions?.classical_xgb ?? caseData.counterfactual_analysis.baseline_values?.classical_xgb ?? "N/A"}
+                      </td>
+                      <td className="py-2 px-3 font-bold text-purple-300">
+                        {caseData.counterfactual_analysis.baseline_predictions?.quantum_vqc ?? caseData.counterfactual_analysis.baseline_values?.quantum_vqc ?? "N/A"}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="p-3 bg-slate-900 rounded-lg border border-slate-800 space-y-2">
-                  <span className="font-bold text-slate-200 block">Pain Scale Sweeps (0 to 10)</span>
-                  <p className="text-slate-400 text-[11px]">
-                    Evaluates at which subjective pain thresholds the classical XGBoost decision toggles between Low, Moderate, and High research categories.
-                  </p>
+                  <span className="font-bold text-slate-200 block">Pain Scale Sweep Transitions (0 to 10)</span>
+                  {(() => {
+                    const rows = [
+                      ...(caseData.counterfactual_analysis.pain_sensitivity?.classical_xgb_transitions || []).map((r: any) => ({ model: "Classical XGBoost", val: r.pain_level, pred: r.new_prediction })),
+                      ...(caseData.counterfactual_analysis.pain_sensitivity?.quantum_vqc_transitions || []).map((r: any) => ({ model: "Experimental VQC", val: r.pain_level, pred: r.new_prediction })),
+                    ];
+                    return rows.length > 0 ? (
+                      <table className="w-full text-left text-[11px] font-mono border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-800 text-slate-400">
+                            <th className="py-1.5 pr-2">Model</th>
+                            <th className="py-1.5 pr-2">Pain Level</th>
+                            <th className="py-1.5">New Prediction</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800/60 text-slate-200">
+                          {rows.map((r, i) => (
+                            <tr key={i}>
+                              <td className="py-1.5 pr-2">{r.model}</td>
+                              <td className="py-1.5 pr-2 text-cyan-300">{r.val}</td>
+                              <td className="py-1.5 font-bold">{r.pred}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <p className="text-slate-400 text-[11px]">No category transitions triggered across 0–10 pain sweep.</p>
+                    );
+                  })()}
                 </div>
                 <div className="p-3 bg-slate-900 rounded-lg border border-slate-800 space-y-2">
-                  <span className="font-bold text-slate-200 block">Peak Acceleration Sweeps (0.0g to 8.0g)</span>
-                  <p className="text-slate-400 text-[11px]">
-                    Tests kinetic impact boundary robustness across escalating peak acceleration values.
-                  </p>
+                  <span className="font-bold text-slate-200 block">Peak Acceleration Sweep Transitions (0.0g to 8.0g)</span>
+                  {(() => {
+                    const rows = [
+                      ...(caseData.counterfactual_analysis.g_force_sensitivity?.classical_xgb_transitions || []).map((r: any) => ({ model: "Classical XGBoost", val: `${r.peak_g_force}g`, pred: r.new_prediction })),
+                      ...(caseData.counterfactual_analysis.g_force_sensitivity?.quantum_vqc_transitions || []).map((r: any) => ({ model: "Experimental VQC", val: `${r.peak_g_force}g`, pred: r.new_prediction })),
+                    ];
+                    return rows.length > 0 ? (
+                      <table className="w-full text-left text-[11px] font-mono border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-800 text-slate-400">
+                            <th className="py-1.5 pr-2">Model</th>
+                            <th className="py-1.5 pr-2">Peak G-Force</th>
+                            <th className="py-1.5">New Prediction</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800/60 text-slate-200">
+                          {rows.map((r, i) => (
+                            <tr key={i}>
+                              <td className="py-1.5 pr-2">{r.model}</td>
+                              <td className="py-1.5 pr-2 text-cyan-300">{r.val}</td>
+                              <td className="py-1.5 font-bold">{r.pred}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    ) : (
+                      <p className="text-slate-400 text-[11px]">No category transitions triggered across 0.0g–8.0g sweep.</p>
+                    );
+                  })()}
                 </div>
               </div>
             </div>

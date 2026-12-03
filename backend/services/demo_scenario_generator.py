@@ -28,52 +28,79 @@ ROBOFLOW_ABRASION_REAL = os.path.join(SAMPLE_DIR, "web_verify", "roboflow_demo_b
 
 
 _VALID_PHOTO_CACHE: Dict[str, list] = {}
+_LAST_SCENARIO_NAME: Optional[str] = None
+_LAST_PHOTO_PATH: Optional[str] = None
+
 
 def get_realistic_injury_photo(injury_type: str, preferred_path: Optional[str] = None) -> str:
     """
-    Selects an authentic photographic image showing a human body part
-    (e.g., hand, arm, knee, leg) with a visible clinical injury from repository datasets.
-    Pre-validates that candidates strictly pass quality gates (blur, brightness, contrast, size).
+    Selects a genuinely random authentic photographic image showing a human body part
+    (e.g., hand, arm, knee, leg) with a visible clinical injury from multiple dataset splits.
+    Pre-validates candidates against quality gates (blur, brightness, contrast, size) and
+    avoids repeating the same single file back-to-back.
     """
-    from ml.vision.preprocess import verify_image_quality, ImageQualityError
-
-    if preferred_path and os.path.exists(preferred_path):
-        try:
-            verify_image_quality(preferred_path)
-            return preferred_path
-        except Exception:
-            pass
+    global _LAST_PHOTO_PATH
+    from ml.vision.preprocess import verify_image_quality
 
     if injury_type not in _VALID_PHOTO_CACHE:
         valid_candidates = []
         dirs_to_check = [
             os.path.join(BASE_DIR, "data", "datasets", "efficientnet_kaggle_v1", "test", injury_type),
+            os.path.join(BASE_DIR, "data", "datasets", "efficientnet_kaggle_v1", "val", injury_type),
             os.path.join(BASE_DIR, "data", "datasets", "efficientnet_kaggle_v1", "train", injury_type),
         ]
+        if injury_type == "wound":
+            dirs_to_check.append(os.path.join(BASE_DIR, "data", "datasets", "external", "azh_patches", "test", "images"))
+        if injury_type in ("cut", "bruise", "abrasion", "burn", "wound", "laceration"):
+            dirs_to_check.append(os.path.join(BASE_DIR, "data", "datasets", "yolo_real_skin_v2", "images", "test"))
+
         for d in dirs_to_check:
             if os.path.isdir(d):
-                all_imgs = glob.glob(os.path.join(d, "*.jpg"))
+                all_imgs = (
+                    glob.glob(os.path.join(d, "*.jpg"))
+                    + glob.glob(os.path.join(d, "*.jpeg"))
+                    + glob.glob(os.path.join(d, "*.png"))
+                )
                 random.shuffle(all_imgs)
+                added_from_dir = 0
                 for img_p in all_imgs:
+                    if img_p in valid_candidates:
+                        continue
                     try:
                         verify_image_quality(img_p)
                         valid_candidates.append(img_p)
-                        if len(valid_candidates) >= 15:
+                        added_from_dir += 1
+                        if added_from_dir >= 15 or len(valid_candidates) >= 50:
                             break
                     except Exception:
                         continue
-            if valid_candidates:
+            if len(valid_candidates) >= 50:
                 break
+
+        if preferred_path and os.path.exists(preferred_path) and preferred_path not in valid_candidates:
+            try:
+                verify_image_quality(preferred_path)
+                valid_candidates.append(preferred_path)
+            except Exception:
+                pass
+
         _VALID_PHOTO_CACHE[injury_type] = valid_candidates
 
     candidates = _VALID_PHOTO_CACHE.get(injury_type, [])
     if candidates:
-        return random.choice(candidates)
+        pool = [c for c in candidates if c != _LAST_PHOTO_PATH] if len(candidates) > 1 else candidates
+        chosen = random.choice(pool or candidates)
+        _LAST_PHOTO_PATH = chosen
+        return chosen
+
+    if preferred_path and os.path.exists(preferred_path):
+        _LAST_PHOTO_PATH = preferred_path
+        return preferred_path
 
     if os.path.exists(REALISTIC_HAND_CUT):
         return REALISTIC_HAND_CUT
 
-    return preferred_path or ""
+    return ""
 
 
 def generate_synthetic_image(dest_path: str, injury_type: str = "wound") -> str:
@@ -103,27 +130,33 @@ def generate_synthetic_image(dest_path: str, injury_type: str = "wound") -> str:
 
 
 def create_scaled_sensor_csv(dest_path: str, target_peak_g: float) -> str:
-    """Scales baseline football fall CSV to achieve exact target peak acceleration while preserving valid 50Hz structure."""
+    """Builds a diverse 50Hz sensor CSV from multiple motion scenarios scaled to target_peak_g."""
     dest_dir = os.path.dirname(dest_path)
     if dest_dir:
         os.makedirs(dest_dir, exist_ok=True)
-        
-    if os.path.exists(SAMPLE_SENSOR_SRC):
+
+    # Randomly choose between bundled football_fall and synthetic multi-scenario waveforms
+    if os.path.exists(SAMPLE_SENSOR_SRC) and random.random() < 0.35:
         df = pd.read_csv(SAMPLE_SENSOR_SRC)
         baseline_peak_g = 5.17
-        scale = float(target_peak_g / baseline_peak_g)
-        
-        accel_cols = [c for c in ["accelerometer_x", "accelerometer_y", "accelerometer_z", "accel_x", "accel_y", "accel_z"] if c in df.columns]
-        for c in accel_cols:
-            df[c] = np.round(df[c] * scale, 2)
-            
-        gyro_cols = [c for c in ["gyroscope_x", "gyroscope_y", "gyroscope_z", "gyro_x", "gyro_y", "gyro_z"] if c in df.columns]
-        for c in gyro_cols:
-            df[c] = np.round(df[c] * min(2.0, max(0.5, scale)), 2)
-            
-        df.to_csv(dest_path, index=False)
-        return dest_path
-    return SAMPLE_SENSOR_SRC
+    else:
+        from ml.sensor.scenarios import SUPPORTED_SCENARIOS, generate_scenario_dataframe
+        scen_choice = random.choice([s for s in SUPPORTED_SCENARIOS if s != "normal_movement"])
+        df = generate_scenario_dataframe(scen_choice, num_samples=150, seed=random.randint(1, 99999))
+        a_mag = np.sqrt(df["accelerometer_x"] ** 2 + df["accelerometer_y"] ** 2 + df["accelerometer_z"] ** 2)
+        baseline_peak_g = max(1.0, float(np.max(a_mag)) / 9.80665)
+
+    scale = float(target_peak_g / baseline_peak_g)
+    accel_cols = [c for c in ["accelerometer_x", "accelerometer_y", "accelerometer_z", "accel_x", "accel_y", "accel_z"] if c in df.columns]
+    for c in accel_cols:
+        df[c] = np.round(df[c] * scale, 2)
+
+    gyro_cols = [c for c in ["gyroscope_x", "gyroscope_y", "gyroscope_z", "gyro_x", "gyro_y", "gyro_z"] if c in df.columns]
+    for c in gyro_cols:
+        df[c] = np.round(df[c] * min(2.0, max(0.5, scale)), 2)
+
+    df.to_csv(dest_path, index=False)
+    return dest_path
 
 
 SCENARIOS = [
@@ -229,10 +262,13 @@ def generate_random_demo_case_data(case_id: str, upload_dir: str) -> Dict[str, A
     Selects a randomized scenario with genuine photographic injuries of human body parts,
     prepares realistic images and sensor logs, and returns complete initialized case payload.
     """
+    global _LAST_SCENARIO_NAME
     from ml.vision.preprocess import verify_image_quality
     from ml.sensor.sensor_processor import process_sensor_data
 
-    scenario = random.choice(SCENARIOS)
+    candidate_scenarios = [s for s in SCENARIOS if s["name"] != _LAST_SCENARIO_NAME] or SCENARIOS
+    scenario = random.choice(candidate_scenarios)
+    _LAST_SCENARIO_NAME = scenario["name"]
     
     # 1. Image preparation: Select authentic photographic clinical image of human body part
     img_dest = os.path.join(upload_dir, f"{case_id}.jpg")
