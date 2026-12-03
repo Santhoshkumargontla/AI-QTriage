@@ -24,6 +24,14 @@ if ROOT_DIR not in sys.path:
 from dotenv import load_dotenv
 load_dotenv(os.path.join(ROOT_DIR, "backend", ".env"))
 
+# Bridge Streamlit Community Cloud st.secrets into os.environ for backend.config / twilio_service
+try:
+    for _sec_k, _sec_v in st.secrets.items():
+        if isinstance(_sec_v, (str, int, float, bool)):
+            os.environ.setdefault(str(_sec_k), str(_sec_v))
+except Exception:
+    pass
+
 GPS_COMPONENT_DIR = os.path.join(ROOT_DIR, "streamlit_gps_component")
 hardware_gps_bridge = components.declare_component("hardware_gps_bridge", path=GPS_COMPONENT_DIR)
 
