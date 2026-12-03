@@ -23,7 +23,10 @@ from backend.database.connection import get_database, init_db_indexes
 from backend.config import settings
 from pymongo.errors import PyMongoError
 
+import threading
+
 # Lazy-loaded vision wrappers — avoid reloading multi-GB weights on every /analyze call.
+_VISION_LOAD_LOCK = threading.Lock()
 _yolo_detector = None
 _unet_segmenter = None
 _effnet_classifier = None
@@ -32,27 +35,33 @@ _effnet_classifier = None
 def _get_yolo_detector():
     global _yolo_detector
     if _yolo_detector is None:
-        from ml.vision.yolo_wrapper import YOLO11Detector
-        print("Loading YOLO11 detector (first use)...", flush=True)
-        _yolo_detector = YOLO11Detector()
+        with _VISION_LOAD_LOCK:
+            if _yolo_detector is None:
+                from ml.vision.yolo_wrapper import YOLO11Detector
+                print("Loading YOLO11 detector (first use)...", flush=True)
+                _yolo_detector = YOLO11Detector()
     return _yolo_detector
 
 
 def _get_unet_segmenter():
     global _unet_segmenter
     if _unet_segmenter is None:
-        from ml.vision.unet_wrapper import UNetSegmenter
-        print("Loading U-Net segmenter (first use)...", flush=True)
-        _unet_segmenter = UNetSegmenter()
+        with _VISION_LOAD_LOCK:
+            if _unet_segmenter is None:
+                from ml.vision.unet_wrapper import UNetSegmenter
+                print("Loading U-Net segmenter (first use)...", flush=True)
+                _unet_segmenter = UNetSegmenter()
     return _unet_segmenter
 
 
 def _get_effnet_classifier():
     global _effnet_classifier
     if _effnet_classifier is None:
-        from ml.vision.efficientnet_wrapper import EfficientNetV2Classifier
-        print("Loading EfficientNet classifier (first use)...", flush=True)
-        _effnet_classifier = EfficientNetV2Classifier()
+        with _VISION_LOAD_LOCK:
+            if _effnet_classifier is None:
+                from ml.vision.efficientnet_wrapper import EfficientNetV2Classifier
+                print("Loading EfficientNet classifier (first use)...", flush=True)
+                _effnet_classifier = EfficientNetV2Classifier()
     return _effnet_classifier
 
 @asynccontextmanager
