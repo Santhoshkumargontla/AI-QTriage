@@ -217,6 +217,7 @@ export function MultimodalResults({ caseData }: MultimodalResultsProps) {
                 baseValue={caseData?.shap_base_value != null ? Number(caseData.shap_base_value) : null}
                 finalScore={caseData?.shap_final_margin != null ? Number(caseData.shap_final_margin) : null}
                 isLogOddsScale={true}
+                targetClass={xgbClass}
                 outcomeLabel={caseData?.shap_base_value != null ? `Target Class ${xgbClass} Margin` : `SHAP Contribution Sum (\u2211 \u03c6\u1d62)`}
               />
             </div>

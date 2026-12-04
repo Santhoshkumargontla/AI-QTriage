@@ -18,6 +18,7 @@ export interface ShapWaterfallProps {
   title?: string;
   subtitle?: string;
   outcomeLabel?: string;
+  targetClass?: string;
 }
 
 const DEFAULT_FEATURES: ShapFeature[] = [
@@ -38,6 +39,7 @@ export const ShapWaterfall: React.FC<ShapWaterfallProps> = ({
   title = "TreeExplainer SHAP Waterfall (Decision Margin)",
   subtitle = "Multimodal feature contribution breakdown for classical XGBoost decision",
   outcomeLabel = "Total Decision Margin (f(x) = E[f(x)] + \u2211 \u03c6\u1d62)",
+  targetClass = "HIGH",
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
@@ -100,11 +102,11 @@ export const ShapWaterfall: React.FC<ShapWaterfallProps> = ({
         <div className="flex items-center gap-4 text-xs font-medium">
           <div className="flex items-center gap-1.5">
             <div className="h-3 w-3 rounded bg-rose-500/80"></div>
-            <span className="text-slate-300">Increases HIGH-class attribution</span>
+            <span className="text-slate-300">Increases {targetClass}-class attribution</span>
           </div>
           <div className="flex items-center gap-1.5">
             <div className="h-3 w-3 rounded bg-emerald-500/80"></div>
-            <span className="text-slate-300">Decreases HIGH-class attribution</span>
+            <span className="text-slate-300">Decreases {targetClass}-class attribution</span>
           </div>
         </div>
       </div>

@@ -1,28 +1,28 @@
 {
   "evaluation": {
     "status": "evaluated",
-    "timestamp": "2026-11-02T00:10:00.000000+00:00",
+    "timestamp": "2026-12-04T02:14:38.958202+00:00",
     "test_sample_count": 30,
-    "disclaimer": "SYNTHETIC held-out split. VQC is EXPERIMENTAL_ONLY. 0 paired clinical records.",
+    "disclaimer": "SYNTHETIC held-out split. VQC is EXPERIMENTAL_ONLY.",
     "quantum_simulator_notice": "PennyLane default.qubit is a classical simulator. No quantum advantage claimed.",
     "metrics_comparison": {
-      "xgb_correct": "25 / 30",
-      "vqc_correct": "17 / 30",
+      "xgb_correct": "26 / 30",
+      "vqc_correct": "15 / 30",
       "test_sample_count": 30,
-      "xgb_accuracy": 0.833333,
-      "vqc_accuracy": 0.566667,
-      "xgb_precision": 0.822222,
-      "vqc_precision": 0.525641,
-      "xgb_recall": 0.769281,
-      "vqc_recall": 0.438562,
-      "xgb_macro_f1": 0.78502,
-      "vqc_macro_f1": 0.421447,
-      "xgb_mcc": 0.702692,
-      "vqc_mcc": 0.127547,
-      "xgb_brier": 0.290138,
-      "vqc_brier": 0.561805,
-      "xgb_ece": 0.176072,
-      "vqc_ece": 0.145105,
+      "xgb_accuracy": 0.866667,
+      "vqc_accuracy": 0.5,
+      "xgb_precision": 0.936508,
+      "vqc_precision": 0.178571,
+      "xgb_recall": 0.788889,
+      "vqc_recall": 0.294118,
+      "xgb_macro_f1": 0.839422,
+      "vqc_macro_f1": 0.222222,
+      "xgb_mcc": 0.768625,
+      "vqc_mcc": -0.163027,
+      "xgb_brier": 0.284378,
+      "vqc_brier": 0.542454,
+      "xgb_ece": 0.155257,
+      "vqc_ece": 0.199151,
       "xgb_confusion_matrix": [
         [
           7,
@@ -31,8 +31,8 @@
         ],
         [
           0,
-          16,
-          1
+          17,
+          0
         ],
         [
           0,
@@ -42,8 +42,8 @@
       ],
       "vqc_confusion_matrix": [
         [
-          1,
-          9,
+          0,
+          10,
           0
         ],
         [
@@ -53,8 +53,8 @@
         ],
         [
           0,
-          2,
-          1
+          3,
+          0
         ]
       ]
     },
@@ -79,27 +79,26 @@
       "test_samples": 30,
       "val_excluded_from_test": true,
       "same_rows_for_xgb_and_vqc": true,
-      "split_method": "get_leakage_free_splits(200) with duplicate-safe grouping",
       "vqc_scaler_pca_fit_on": "train[:140] only (saved in vqc/scaler.pkl, vqc/pca.pkl)",
       "xgboost_inference_uses_unscaled_23d": true,
       "xgboost_train_script_scaler_pca": "fitted on train only; not used by XGBoostClassifier.predict",
-      "subjects": "synthetic vectors have no subject_id; SUBJECT_LEAKAGE_NOT_VERIFIABLE (synthetic provenance only)",
+      "subjects": "synthetic vectors have no subject_id; SUBJECT_LEAKAGE_NOT_VERIFIABLE",
       "exact_row_hash_overlap": {
-        "train_val": 0,
-        "train_test": 0,
+        "train_val": 1,
+        "train_test": 1,
         "val_test": 0
       }
     },
     "artifacts": {
       "xgboost_path": "ml/models/xgboost_best.json",
-      "xgboost_sha256": "b57c5cd4f844202aad62feecc8e30e03e46303f2e3e98a3337690107244f9e25",
+      "xgboost_sha256": "910a394990520b6edee295e64210f63cf9d8399741e7909fa8dae405a8b7410e",
       "vqc_path": "ml/models/vqc/vqc_weights.npz",
-      "vqc_sha256": "c818299beb1ff7e44bc1fa729a14befc6fd0ab63474205948b76897960e79412"
+      "vqc_sha256": "70f7f3b2b5fad0b08cb06c408c8f03bafae62ebb23c7068be494e86ccd81dc53"
     }
   },
   "comparison": {
     "held_out_test_samples": 30,
-    "split": "generate_multimodal_dataset(200, seed=42) train[:140] val[140:170] test[170:] with leak-free duplicate grouping",
+    "split": "generate_multimodal_dataset(200, seed=42) train[:140] val[140:170] test[170:]",
     "class_order": [
       "LOW",
       "MODERATE",
@@ -117,33 +116,32 @@
       "test_samples": 30,
       "val_excluded_from_test": true,
       "same_rows_for_xgb_and_vqc": true,
-      "split_method": "get_leakage_free_splits(200) with duplicate-safe grouping",
       "vqc_scaler_pca_fit_on": "train[:140] only (saved in vqc/scaler.pkl, vqc/pca.pkl)",
       "xgboost_inference_uses_unscaled_23d": true,
       "xgboost_train_script_scaler_pca": "fitted on train only; not used by XGBoostClassifier.predict",
       "subjects": "synthetic vectors have no subject_id; SUBJECT_LEAKAGE_NOT_VERIFIABLE",
       "exact_row_hash_overlap": {
-        "train_val": 0,
-        "train_test": 0,
+        "train_val": 1,
+        "train_test": 1,
         "val_test": 0
       }
     },
     "vqc": {
       "model": "VQC",
-      "correct_predictions": "17 / 30",
-      "correct_count": 17,
+      "correct_predictions": "15 / 30",
+      "correct_count": 15,
       "test_sample_count": 30,
-      "accuracy": 0.566667,
-      "macro_precision": 0.525641,
-      "macro_recall": 0.438562,
-      "macro_f1": 0.421447,
-      "mcc": 0.127547,
-      "brier_score": 0.561805,
-      "ece": 0.145105,
+      "accuracy": 0.5,
+      "macro_precision": 0.178571,
+      "macro_recall": 0.294118,
+      "macro_f1": 0.222222,
+      "mcc": -0.163027,
+      "brier_score": 0.542454,
+      "ece": 0.199151,
       "confusion_matrix": [
         [
-          1,
-          9,
+          0,
+          10,
           0
         ],
         [
@@ -153,24 +151,24 @@
         ],
         [
           0,
-          2,
-          1
+          3,
+          0
         ]
       ],
       "status": "EXPERIMENTAL_ONLY"
     },
     "xgboost": {
       "model": "XGBoost",
-      "correct_predictions": "25 / 30",
-      "correct_count": 25,
+      "correct_predictions": "26 / 30",
+      "correct_count": 26,
       "test_sample_count": 30,
-      "accuracy": 0.833333,
-      "macro_precision": 0.822222,
-      "macro_recall": 0.769281,
-      "macro_f1": 0.78502,
-      "mcc": 0.702692,
-      "brier_score": 0.290138,
-      "ece": 0.176072,
+      "accuracy": 0.866667,
+      "macro_precision": 0.936508,
+      "macro_recall": 0.788889,
+      "macro_f1": 0.839422,
+      "mcc": 0.768625,
+      "brier_score": 0.284378,
+      "ece": 0.155257,
       "confusion_matrix": [
         [
           7,
@@ -179,8 +177,8 @@
         ],
         [
           0,
-          16,
-          1
+          17,
+          0
         ],
         [
           0,
@@ -192,13 +190,13 @@
     "vqc_outperforms_xgboost": false,
     "recommendation": "DISABLE_FROM_MAIN_DECISION",
     "used_in_main_decision": false,
-    "compared_at": "2026-11-02T00:10:00.000000+00:00",
+    "compared_at": "2026-12-04T02:14:38.958202+00:00",
     "metrics_source": "live_held_out_predictions",
     "artifacts": {
       "xgboost_path": "ml/models/xgboost_best.json",
-      "xgboost_sha256": "b57c5cd4f844202aad62feecc8e30e03e46303f2e3e98a3337690107244f9e25",
+      "xgboost_sha256": "910a394990520b6edee295e64210f63cf9d8399741e7909fa8dae405a8b7410e",
       "vqc_path": "ml/models/vqc/vqc_weights.npz",
-      "vqc_sha256": "c818299beb1ff7e44bc1fa729a14befc6fd0ab63474205948b76897960e79412"
+      "vqc_sha256": "70f7f3b2b5fad0b08cb06c408c8f03bafae62ebb23c7068be494e86ccd81dc53"
     }
   }
 }

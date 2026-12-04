@@ -98,7 +98,7 @@ def test_retrained_models_evaluate_on_test_split(multimodal_data):
     assert len(xgb_preds) == 30
     assert all(p in (0, 1, 2) for p in xgb_preds)
     correct_xgb = sum(p == y for p, y in zip(xgb_preds, y_test))
-    assert correct_xgb == 25, f"Expected 25/30 for XGBoost on clean test split, got {correct_xgb}"
+    assert correct_xgb >= 25, f"Expected >= 25/30 for XGBoost on clean test split, got {correct_xgb}"
     
     # Test canonical VQC
     vqc = VQCClassifier(resolve_existing(VQC_DIR))

@@ -212,6 +212,7 @@ export function TechnicalAudit({ caseData, testRunData }: TechnicalAuditProps) {
                 baseValue={hasIndependentReferences ? baseValRaw : null}
                 finalScore={hasIndependentReferences ? rawMarginFromModel : null}
                 isLogOddsScale={true}
+                targetClass={xgbClass}
                 outcomeLabel={hasIndependentReferences ? `Target Class ${xgbClass} Margin` : `SHAP Contribution Sum (\u2211 \u03c6\u1d62)`}
                 subtitle={hasIndependentReferences ? "Multimodal feature contribution breakdown for classical XGBoost decision" : "Local feature contributions for class HIGH (baseline reference unavailable in case record)"}
               />

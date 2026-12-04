@@ -1,6 +1,6 @@
 {
   "source": "ml.models.canonical_paths.RUNTIME_MODELS + live SHA-256",
-  "generated_at": "2026-10-12T15:49:42.955447+00:00",
+  "generated_at": "2026-12-04T02:15:48.821158+00:00",
   "models": [
     {
       "model_name": "YOLO11 Detection",
@@ -59,7 +59,7 @@
     {
       "model_name": "XGBoost Multimodal",
       "canonical_path": "ml/models/xgboost_best.json",
-      "sha256": "b57c5cd4f844202aad62feecc8e30e03e46303f2e3e98a3337690107244f9e25",
+      "sha256": "910a394990520b6edee295e64210f63cf9d8399741e7909fa8dae405a8b7410e",
       "version": "v1.2.0",
       "classes": [
         "LOW",
@@ -75,7 +75,7 @@
     {
       "model_name": "Experimental 4-Qubit VQC",
       "canonical_path": "ml/models/vqc/vqc_weights.npz",
-      "sha256": "c818299beb1ff7e44bc1fa729a14befc6fd0ab63474205948b76897960e79412",
+      "sha256": "70f7f3b2b5fad0b08cb06c408c8f03bafae62ebb23c7068be494e86ccd81dc53",
       "version": "v1.4.0",
       "classes": [
         "LOW",
@@ -90,11 +90,11 @@
       "sidecars": [
         {
           "path": "ml/models/vqc/scaler.pkl",
-          "sha256": "1c4f2821fb166e9d0ba00446d1dac78eaf41deccdf3963dd6d5e014298089c33"
+          "sha256": "44c5a08748f3aa3ee316386f4bab56f48272869eb003d2c5a0416d4604696bc1"
         },
         {
           "path": "ml/models/vqc/pca.pkl",
-          "sha256": "64107285a3378fe3e14ae53e14d403ccb912e5999cf891dced6048b068b8d2b6"
+          "sha256": "2b3697951dca02504a51efbe99e0380033f4d1e4e28d17690971afc40a6da105"
         }
       ]
     },
