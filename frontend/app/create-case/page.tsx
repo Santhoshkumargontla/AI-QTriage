@@ -266,10 +266,15 @@ export default function CreateCase() {
         method: "POST",
         body: formData,
       });
-      if (!res.ok) throw new Error("Sensor file upload failed.");
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(data?.detail || data?.message || "Sensor file upload failed.");
+      }
       setSensorUploaded(true);
       setSensorMode("upload");
-      setSensorStatusMessage("✓ Valid sensor file uploaded");
+      setSensorStatusMessage(
+        data?.message ? `✓ ${data.message}` : "✓ Valid sensor file uploaded"
+      );
       setStep(5);
     } catch (err: any) {
       setError(err.message || "Error uploading sensor file.");
@@ -650,7 +655,7 @@ export default function CreateCase() {
                 <Upload className="h-6 w-6 text-purple-400" />
                 <div>
                   <span className="font-bold block text-xs text-slate-200">📁 Upload Sensor Log</span>
-                  <p className="text-[10px] text-slate-400 mt-1">Select .csv or .json log file</p>
+                  <p className="text-[10px] text-slate-400 mt-1">50 Hz IMU (.csv/.json) or summary CSV</p>
                 </div>
                 <input type="file" accept=".csv,.json" className="hidden" onChange={handleSensorUpload} />
               </label>

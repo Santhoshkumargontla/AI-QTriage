@@ -639,12 +639,17 @@ async def upload_sensor(case_id: str, file: UploadFile = File(...)):
 
     summary["case_id"] = case_id
     summary["source_type"] = "uploaded"
+    summary["sensor_schema"] = summary.get("sensor_schema") or "raw_imu_50hz"
     summary["data_provenance"] = "user_provided"
     summary["scenario"] = "user_provided"
     summary["file_reference"] = sensor_path
     summary["feature_version"] = "sensor-v1"
-    summary["created_at"] = datetime.utcnow().isoformat()
-    summary["data_provenance_message"] = "Metrics are calculated from the supplied sensor vectors."
+    summary["created_at"] = datetime.now(timezone.utc).isoformat()
+    summary["data_provenance_message"] = (
+        "Summary kinetic metrics were imported from the supplied CSV."
+        if summary["sensor_schema"] == "summary_csv"
+        else "Metrics are calculated from the supplied sensor vectors."
+    )
 
     db.cases.update_one(
         {"case_id": case_id},
@@ -665,9 +670,16 @@ async def upload_sensor(case_id: str, file: UploadFile = File(...)):
         summary.get("post_impact_stabilization_seconds"),
     )
 
+    row_count = int(summary.get("summary_row_count") or 0)
+    upload_msg = "Sensor data uploaded and processed successfully"
+    if summary["sensor_schema"] == "summary_csv" and row_count > 1:
+        row_tag = f" ({summary['summary_row_case_id']})" if summary.get("summary_row_case_id") else ""
+        upload_msg = f"Summary CSV uploaded (applied row 1{row_tag} of {row_count} rows to this case)"
+
     return {
-        "message": "Sensor data uploaded and processed successfully", 
+        "message": upload_msg,
         "summary": summary,
+        "sensor_schema": summary["sensor_schema"],
         "sos_triggered": sos_res["sos_triggered"],
         "sos_reason": sos_res["reason"]
     }

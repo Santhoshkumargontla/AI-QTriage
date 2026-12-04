@@ -7,14 +7,146 @@ class SensorValidationError(Exception):
     """Raised when sensor CSV validation fails."""
     pass
 
-def validate_sensor_csv(csv_path: str):
-    """
-    Validates that the sensor CSV/JSON meets schema and sampling frequency (50Hz) requirements.
-    Raises SensorValidationError if invalid.
-    """
+def _find_summary_columns(df: pd.DataFrame):
+    """Return (g_col, stab_col, delta_v_col, lux_col) if DataFrame looks like a summary sensor CSV."""
+    cols_lower = {str(c).strip().lower(): c for c in df.columns}
+    g_col = next(
+        (cols_lower[k] for k in ("peak_g_force", "peak_g", "g_force") if k in cols_lower),
+        None,
+    ) or next(
+        (cols_lower[k] for k in cols_lower if "peak_g" in k or "g_force" in k),
+        None,
+    )
+    s_col = next(
+        (
+            cols_lower[k]
+            for k in (
+                "post_impact_stabilization_seconds",
+                "stabilization_time_seconds",
+                "stabilization_seconds",
+                "stabilization_time",
+            )
+            if k in cols_lower
+        ),
+        None,
+    ) or next(
+        (cols_lower[k] for k in cols_lower if "stabilization" in k),
+        None,
+    )
+    if not g_col or not s_col:
+        return None
+    dv_col = next(
+        (cols_lower[k] for k in ("pre_impact_delta_v", "delta_v") if k in cols_lower),
+        None,
+    )
+    lux_col = next(
+        (cols_lower[k] for k in ("optical_lux_drop", "lux_drop") if k in cols_lower),
+        None,
+    )
+    return g_col, s_col, dv_col, lux_col
+
+
+def _process_summary_dataframe(df: pd.DataFrame, summary_cols: tuple) -> dict:
+    """Build sensor_summary from a pre-summarized CSV (e.g. peak_g_force, stabilization_time_seconds)."""
+    g_col, s_col, dv_col, lux_col = summary_cols
+    cols_lower = {str(c).strip().lower(): c for c in df.columns}
+
+    numeric_g = pd.to_numeric(df[g_col], errors="coerce")
+    numeric_s = pd.to_numeric(df[s_col], errors="coerce")
+    valid_mask = numeric_g.notna() & numeric_s.notna()
+    if not valid_mask.any():
+        raise SensorValidationError(
+            f"Summary CSV columns '{g_col}' and '{s_col}' do not contain valid numeric values."
+        )
+
+    first_idx = valid_mask[valid_mask].index[0]
+    peak_g = float(numeric_g.loc[first_idx])
+    stab = float(numeric_s.loc[first_idx])
+    if peak_g < 0 or stab < 0:
+        raise SensorValidationError("Summary CSV peak_g_force and stabilization_time_seconds must be non-negative.")
+
+    delta_v = None
+    if dv_col is not None:
+        dv_val = pd.to_numeric(df.loc[first_idx, dv_col], errors="coerce")
+        if pd.notna(dv_val):
+            delta_v = round(float(dv_val), 2)
+
+    lux_drop = None
+    if lux_col is not None:
+        raw_lux = str(df.loc[first_idx, lux_col]).strip().lower()
+        if raw_lux in ("true", "1", "yes"):
+            lux_drop = True
+        elif raw_lux in ("false", "0", "no"):
+            lux_drop = False
+
+    case_col = cols_lower.get("case_id")
+    notes_col = cols_lower.get("notes")
+    row_case_id = str(df.loc[first_idx, case_col]).strip() if case_col and pd.notna(df.loc[first_idx, case_col]) else None
+    row_notes = str(df.loc[first_idx, notes_col]).strip() if notes_col and pd.notna(df.loc[first_idx, notes_col]) else None
+
+    row_count = int(len(df))
+    label = "Summary kinetic telemetry imported from uploaded CSV."
+    if row_count > 1:
+        row_tag = f" ({row_case_id})" if row_case_id else ""
+        label += f" Applied row 1{row_tag} of {row_count} rows."
+
+    events = [
+        {
+            "time_offset_seconds": 0.0,
+            "event_name": "Sensor Summary Imported",
+            "description": f"Pre-summarized kinetic telemetry loaded ({peak_g:.2f}g, {stab:.2f}s stabilization).",
+        },
+        {
+            "time_offset_seconds": 0.0,
+            "event_name": "Peak Impact Acceleration",
+            "description": f"Recorded peak impact vector at {peak_g:.2f}g force.",
+        },
+        {
+            "time_offset_seconds": round(stab, 3),
+            "event_name": "Physical Stabilization",
+            "description": f"Reported stabilization time after impact: {stab:.2f}s.",
+        },
+    ]
+
+    res_summary = {
+        "timeline_label": label,
+        "sensor_schema": "summary_csv",
+        "summary_row_count": row_count,
+        "summary_row_case_id": row_case_id,
+        "summary_notes": row_notes,
+        "peak_g_force": round(peak_g, 2),
+        "peak_acceleration": round(peak_g * 9.80665, 2),
+        "peak_jerk_gs": None,
+        "accel_variance": None,
+        "gyro_variance": None,
+        "sma": None,
+        "peak_time_offset": 0.0,
+        "pre_impact_delta_v": delta_v,
+        "post_impact_stabilization_seconds": round(stab, 2),
+        "optical_lux_drop": lux_drop,
+        "lux_feature_available": lux_drop is not None,
+        "gyro_feature_available": False,
+        "sample_count": row_count,
+        "recording_duration_seconds": None,
+        "events": events,
+    }
+
+    from ml.classifiers.sensor_classifier import SensorClassifier
+    clf = SensorClassifier()
+    motion = clf.predict_from_summary(res_summary)
+    res_summary["motion_classification"] = motion
+    res_summary["predicted_motion_class"] = motion.get("predicted_motion_class")
+    res_summary["motion_confidence"] = motion.get("confidence")
+    res_summary["motion_probabilities"] = motion.get("probabilities")
+    res_summary["classifier_status"] = motion.get("classifier_status") or motion.get("status")
+    return res_summary
+
+
+def _read_sensor_frame(csv_path: str) -> pd.DataFrame:
+    """Read and check non-empty CSV or JSON sensor file."""
     if not os.path.exists(csv_path):
         raise SensorValidationError("Sensor file does not exist.")
-        
+
     try:
         if csv_path.lower().endswith(".json"):
             df = pd.read_json(csv_path)
@@ -25,6 +157,15 @@ def validate_sensor_csv(csv_path: str):
 
     if df.empty:
         raise SensorValidationError("Sensor log is empty.")
+    return df
+
+
+def validate_sensor_csv(csv_path: str):
+    """
+    Validates that the sensor CSV/JSON meets schema and sampling frequency (50Hz) requirements.
+    Raises SensorValidationError if invalid.
+    """
+    df = _read_sensor_frame(csv_path)
 
     # 1. Column Validation (support both old short schema and new long schema)
     # Kinetic columns only. latitude/longitude/speed are optional and never imputed.
@@ -38,7 +179,7 @@ def validate_sensor_csv(csv_path: str):
     has_short = sum(1 for col in short_cols if col in df.columns)
     has_long = sum(1 for col in long_accel_gyro if col in df.columns)
 
-    if has_long >= has_short:
+    if has_long >= has_short and has_long > 0:
         missing_cols = [col for col in long_accel_gyro if col not in df.columns]
         if missing_cols:
             raise SensorValidationError(f"Missing required sensor columns:\n" + "\n".join(missing_cols))
@@ -51,10 +192,15 @@ def validate_sensor_csv(csv_path: str):
             "gyroscope_y": "gyro_y",
             "gyroscope_z": "gyro_z"
         })
-    else:
+    elif has_short > 0:
         missing_cols = short_cols - set(df.columns)
         if missing_cols:
             raise SensorValidationError(f"Missing required sensor columns: {', '.join(missing_cols)}")
+    else:
+        raise SensorValidationError(
+            "Missing required 50 Hz IMU columns (timestamp, accel_x/y/z, gyro_x/y/z) "
+            "or summary columns (peak_g_force, stabilization_time_seconds)."
+        )
 
     # 2. Check minimum length
     if len(df) < 10:
@@ -86,7 +232,18 @@ def validate_sensor_csv(csv_path: str):
 def process_sensor_data(csv_path: str) -> dict:
     """
     Processes sensor data to reconstruct the physical accident timeline and impact parameters.
+    Supports both 50 Hz IMU logs and summary CSVs (peak_g_force + stabilization_time_seconds).
     """
+    raw_df = _read_sensor_frame(csv_path)
+    has_imu_cols = (
+        {"accel_x", "accel_y", "accel_z"}.issubset(raw_df.columns)
+        or {"accelerometer_x", "accelerometer_y", "accelerometer_z"}.issubset(raw_df.columns)
+    )
+    if not has_imu_cols:
+        summary_cols = _find_summary_columns(raw_df)
+        if summary_cols is not None:
+            return _process_summary_dataframe(raw_df, summary_cols)
+
     df = validate_sensor_csv(csv_path)
     
     # Check timestamp unit (sec vs ms)
