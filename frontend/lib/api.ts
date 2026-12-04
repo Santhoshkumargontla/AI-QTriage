@@ -14,6 +14,23 @@ export function getUploadUrl(pathOrFilename: string): string {
   return `${API_BASE_URL}/uploads/${filename}`;
 }
 
+export function formatUtcDate(
+  value?: string | Date | null,
+  options?: Intl.DateTimeFormatOptions
+): string {
+  if (!value) return "Not provided";
+  let date: Date;
+  if (value instanceof Date) {
+    date = value;
+  } else {
+    const trimmed = String(value).trim();
+    const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+    date = new Date(hasTz ? trimmed : `${trimmed}Z`);
+  }
+  if (Number.isNaN(date.getTime())) return String(value);
+  return options ? date.toLocaleString(undefined, options) : date.toLocaleString();
+}
+
 export interface Case {
   case_id: string;
   created_at: string;

@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, status, UploadFile, File, Form, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import List, Dict, Any, Optional
 
 from dotenv import load_dotenv
@@ -219,6 +219,15 @@ def _normalize_sos_geo(
 class CaseResponseSchema(BaseModel):
     case_id: str
     created_at: datetime
+
+    @field_validator("created_at", mode="before")
+    @classmethod
+    def _ensure_utc_tz(cls, v):
+        if isinstance(v, datetime):
+            return v if v.tzinfo is not None else v.replace(tzinfo=timezone.utc)
+        if isinstance(v, str) and v and ("Z" not in v and "+" not in v[10:] and "-" not in v[10:]):
+            return v + "Z"
+        return v
     status: str
     image_reference: Optional[str] = None
     visible_injury: Optional[Dict[str, Any]] = None
@@ -302,7 +311,7 @@ def create_case(payload: CaseCreateSchema):
     case_id = str(uuid.uuid4())
     case_doc = {
         "case_id": case_id,
-        "created_at": datetime.utcnow(),
+        "created_at": datetime.now(timezone.utc),
         "status": "created",
         "image_reference": None,
         "visible_injury": None,
@@ -927,7 +936,7 @@ async def create_and_analyze_demo_case():
         
         case_doc = {
             "case_id": case_id,
-            "created_at": datetime.utcnow(),
+            "created_at": datetime.now(timezone.utc),
             "status": "sensor_submitted" if demo_data.get("sensor_available") else "image_uploaded",
             "is_demo": True,
             "scenario_name": demo_data.get("scenario_name"),

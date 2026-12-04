@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { api, Case } from "@/lib/api";
+import { api, Case, formatUtcDate } from "@/lib/api";
 import { ThreeDCard } from "@/components/ThreeDCard";
 import { 
   ShieldAlert, 
@@ -348,7 +348,7 @@ export default function Dashboard() {
                     </span>
                   </div>
                   <p className="text-xs text-slate-400 font-mono">
-                    {new Date(c.created_at).toLocaleString()}
+                    {formatUtcDate(c.created_at)}
                   </p>
                   <p className="text-xs text-slate-300 font-semibold">
                     {c.image_reference && c.questionnaire && c.sensor_summary
@@ -376,7 +376,7 @@ export default function Dashboard() {
                     <tr key={c.case_id} className="hover:bg-slate-800/40 transition-colors">
                       <td className="py-3 px-4 font-bold text-cyan-400">{c.case_id.substring(0, 12)}...</td>
                       <td className="py-3 px-4 text-slate-400 font-sans">
-                        {new Date(c.created_at).toLocaleString()}
+                        {formatUtcDate(c.created_at)}
                       </td>
                       <td className="py-3 px-4 font-sans">
                         <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${

@@ -612,10 +612,19 @@ def render_sos_panel(case_id: str, case_data: dict, key_prefix: str = "case_sos"
             st.error(f"❌ **Twilio Transmission Failed** {f'(Error {err_code})' if err_code else ''}: {fail_reason}")
 
 
+def _format_case_timestamp(utc_iso_or_dt) -> str:
+    """Format a UTC timestamp/datetime into local display time (default Asia/Kolkata)."""
+    if not utc_iso_or_dt:
+        return "—"
+    from backend.services.twilio_service import format_compact_sms_timestamp
+    tz_name = os.environ.get("SOS_DISPLAY_TIMEZONE", "Asia/Kolkata")
+    return format_compact_sms_timestamp(utc_iso_or_dt, tz_name=tz_name)
+
+
 def render_case_details(case_id: str, case_data: dict, key_prefix: str = "active"):
     """Render full 6-section multimodal assessment view matching Next.js `/cases/[id]`."""
     is_demo = bool(case_data.get("is_demo"))
-    created_at = case_data.get("created_at")
+    created_at = _format_case_timestamp(case_data.get("created_at"))
     st.markdown("---")
 
     # Section 0: Clinical Governance Gate Banner
@@ -1136,7 +1145,7 @@ def render_triage_assessment():
 
                 case_doc = {
                     "case_id": case_id,
-                    "created_at": datetime.utcnow(),
+                    "created_at": datetime.now(timezone.utc),
                     "status": "sensor_submitted" if sensor_available else ("image_uploaded" if img_path else "created"),
                     "is_demo": False,
                     "image_reference": img_path,
@@ -1204,7 +1213,7 @@ def render_case_history():
         rows.append(
             {
                 "Case ID": c.get("case_id"),
-                "Created": str(c.get("created_at", ""))[:19],
+                "Created": _format_case_timestamp(c.get("created_at")),
                 "Demo": "Yes" if c.get("is_demo") else "No",
                 "YOLO Finding": vis.get("yolo_finding") or vis.get("finding") or "None",
                 "XGBoost Class": xgb.get("class") or "Pending",
@@ -1449,7 +1458,7 @@ def render_sos_simulator():
     if not cases:
         if st.button("Create Temporary SOS Test Case"):
             cid = str(uuid.uuid4())
-            db.cases.insert_one({"case_id": cid, "created_at": datetime.utcnow(), "status": "created", "sos_status": "NONE", "visible_injury": {"finding": "Cut"}})
+            db.cases.insert_one({"case_id": cid, "created_at": datetime.now(timezone.utc), "status": "created", "sos_status": "NONE", "visible_injury": {"finding": "Cut"}})
             st.session_state["active_case_id"] = cid
             st.rerun()
         return

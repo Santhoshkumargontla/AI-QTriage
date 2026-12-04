@@ -2,6 +2,7 @@
 
 import React from "react";
 import { AlertTriangle, Clock, Database, ShieldAlert } from "lucide-react";
+import { formatUtcDate } from "@/lib/api";
 
 interface ReviewStatusBannerProps {
   caseData: any;
@@ -16,16 +17,14 @@ export function ReviewStatusBanner({ caseData, caseId }: ReviewStatusBannerProps
     caseData?.sensor_data_is_demo
   );
 
-  const formattedDate = caseData?.created_at
-    ? new Date(caseData.created_at).toLocaleString(undefined, {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      })
-    : "Not provided";
+  const formattedDate = formatUtcDate(caseData?.created_at, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
 
   return (
     <div className="space-y-4">
